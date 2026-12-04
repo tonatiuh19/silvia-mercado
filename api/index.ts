@@ -3624,7 +3624,9 @@ function buildApp(): Express {
       const duration = Math.round((new Date(b.ends_at).getTime() - new Date(b.starts_at).getTime()) / 60000);
       const now = new Date();
       const from = isRealDate(req.query.from) ? String(req.query.from) : localDate(now);
-      res.json({ timezone: "America/Mexico_City", duration_min: duration, days: await availabilityFor(duration, from, 14, now, b.id) } satisfies AvailabilityResponse);
+      const asked = Math.trunc(Number(req.query.days));
+      const days = asked >= 1 ? Math.min(asked, 31) : 14;
+      res.json({ timezone: "America/Mexico_City", duration_min: duration, days: await availabilityFor(duration, from, days, now, b.id) } satisfies AvailabilityResponse);
     }),
   );
 

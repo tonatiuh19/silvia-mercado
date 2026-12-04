@@ -6,7 +6,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { ArrowLeft, ArrowRight, Check, Clock, Lock, ShieldCheck, Truck } from "lucide-react";
 import type { CheckoutRequest, InvoiceRequest, Product, ShippingAddress } from "@shared/api";
 import { cn } from "@/lib/cn";
-import { formatMXN, formatWhen } from "@/lib/format";
+import { formatMXN, formatTime, formatWhen, shortDay } from "@/lib/format";
 import { CFDI_USES, MX_STATES, TAX_REGIMES, contactSchema, invoiceSchema, shippingSchema } from "@/lib/validation";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMe, logout } from "@/store/slices/authSlice";
@@ -94,7 +94,7 @@ export default function CheckoutWizard({ kind }: { kind: "service" | "book" }) {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [stepIndex]);
 
-  const loadSlots = useCallback((from: string) => sku && duration && dispatch(fetchAvailability({ sku, from, days: 14 })), [dispatch, duration, sku]);
+  const loadSlots = useCallback((from: string, days: number) => sku && duration && dispatch(fetchAvailability({ sku, from, days })), [dispatch, duration, sku]);
 
   const contact = useFormik({
     enableReinitialize: true,
@@ -223,7 +223,18 @@ export default function CheckoutWizard({ kind }: { kind: "service" | "book" }) {
             subtitle={product?.includes_session_sku ? t("checkout.includesSession") : undefined}
             footer={navRow(
               <button type="button" className={btnPrimary} disabled={!slot} onClick={next}>
-                {t("common.next")} <ArrowRight className="h-4 w-4" />
+                {slot ? (
+                  <span className="whitespace-nowrap">
+                    {t("common.next")}
+                    {/* Phones: just the time (one line); wider screens: day + time. */}
+                    <span className="font-normal max-[359px]:hidden"> · </span>
+                    <span className="hidden font-normal sm:inline">{shortDay(slot)}, </span>
+                    <span className="font-normal max-[359px]:hidden">{formatTime(slot)}</span>
+                  </span>
+                ) : (
+                  t("common.next")
+                )}{" "}
+                <ArrowRight className="h-4 w-4" />
               </button>,
             )}
           >

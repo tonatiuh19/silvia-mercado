@@ -22,9 +22,9 @@ export const fetchManagedBooking = createAsyncThunk("manage/fetch", async (token
   }
 });
 
-export const fetchManageAvailability = createAsyncThunk("manage/availability", async (q: { token: string; from: string }, { rejectWithValue }) => {
+export const fetchManageAvailability = createAsyncThunk("manage/availability", async (q: { token: string; from: string; days?: number }, { rejectWithValue }) => {
   try {
-    return (await api.get<AvailabilityResponse>(`/bookings/manage/${encodeURIComponent(q.token)}/availability`, { params: { from: q.from } })).data;
+    return (await api.get<AvailabilityResponse>(`/bookings/manage/${encodeURIComponent(q.token)}/availability`, { params: { from: q.from, days: q.days ?? 14 } })).data;
   } catch (e) {
     return rejectWithValue(formatAxiosError(e));
   }

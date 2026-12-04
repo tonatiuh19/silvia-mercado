@@ -768,10 +768,6 @@
     "includesSession": "Tu bundle incluye una consultoría de 60 minutos. Elige cuándo la quieres.",
     "timezoneNote": "Horarios del centro de México (CDMX).",
     "loadingSlots": "Buscando horarios…",
-    "noSlots": "No hay horarios disponibles estos días. Prueba con la siguiente semana.",
-    "noSlotsDay": "Sin horarios este día.",
-    "prevWeek": "Semana anterior",
-    "nextWeek": "Semana siguiente",
     "selected": "Elegiste: {{when}}",
     "detailsTitle": "Tus datos",
     "verifyText": "Confirma tu correo con un código. Así guardamos tu compra en tu cuenta, sin contraseñas.",
@@ -831,7 +827,31 @@
     "discount": "Descuento",
     "free": "Gratis",
     "confirmFree": "Confirmar pedido gratis",
-    "freeNote": "Tu cupón cubre el total: no necesitas pagar."
+    "freeNote": "Tu cupón cubre el total: no necesitas pagar.",
+    "prevMonth": "Mes anterior",
+    "nextMonth": "Mes siguiente",
+    "weekdaysShort": [
+      "L",
+      "M",
+      "M",
+      "J",
+      "V",
+      "S",
+      "D"
+    ],
+    "today": "Hoy",
+    "tomorrow": "Mañana",
+    "slotsCount_one": "{{count}} horario",
+    "slotsCount_other": "{{count}} horarios",
+    "period": {
+      "morning": "Mañana",
+      "afternoon": "Tarde",
+      "evening": "Noche"
+    },
+    "noSlotsMonth": "Ya no hay horarios en {{month}}.",
+    "seeMonth": "Ver {{month}}",
+    "localHint": "Debajo de cada hora ves la tuya ({{zone}}).",
+    "selectedLocal": "En tu zona horaria: {{time}} ({{zone}})"
   },
   "thanks": {
     "confirming": "Confirmando tu pago…",

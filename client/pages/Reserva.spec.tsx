@@ -1,9 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderApp } from "@/test/render";
 import { mockApi } from "@/test/mockApi";
 import Reserva from "./Reserva";
+
+// The slot picker shows the current month: pin "today" so the January 2030 fixtures are in view.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2030-01-05T16:00:00Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const booking = { id: 1, user_id: 1, product_id: 4, product_name: "Auditoría Financiera", order_id: 1, starts_at: "2030-01-08T17:00:00.000Z", ends_at: "2030-01-08T17:30:00.000Z", status: "confirmed", goal: null, meeting_url: "https://meet.example.com/x", reschedule_count: 0, created_at: "" };
 const NEW = "2030-01-09T18:00:00.000Z";

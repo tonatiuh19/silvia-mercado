@@ -25,7 +25,7 @@ export default function Reserva() {
     void dispatch(fetchManagedBooking(token));
   }, [dispatch, token]);
 
-  const loadSlots = useCallback((from: string) => dispatch(fetchManageAvailability({ token, from })), [dispatch, token]);
+  const loadSlots = useCallback((from: string, days: number) => dispatch(fetchManageAvailability({ token, from, days })), [dispatch, token]);
 
   const b = m.data?.booking;
   return (

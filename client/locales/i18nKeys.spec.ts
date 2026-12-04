@@ -13,8 +13,13 @@ function files(dir: string): string[] {
   });
 }
 
+function lookup(key: string): unknown {
+  return key.split(".").reduce<any>((o, k) => (o && typeof o === "object" ? o[k] : undefined), es);
+}
+
+/** A key exists as-is, or as i18next plural forms (key_one / key_other). */
 function has(key: string): boolean {
-  return key.split(".").reduce<any>((o, k) => (o && typeof o === "object" ? o[k] : undefined), es) !== undefined;
+  return lookup(key) !== undefined || (lookup(`${key}_one`) !== undefined && lookup(`${key}_other`) !== undefined);
 }
 
 function strings(o: unknown): string[] {

@@ -1,10 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { renderApp } from "@/test/render";
 import { mockApi, signedIn, siteState } from "@/test/mockApi";
 import CheckoutWizard from "./CheckoutWizard";
+
+// The slot picker shows the current month: pin "today" so the January 2030 fixtures are in view.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2030-01-05T16:00:00Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const SLOT = "2030-01-08T17:00:00.000Z";
 

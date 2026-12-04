@@ -164,20 +164,32 @@ export function PaymentFormSkeleton() {
   );
 }
 
-/** Calendar strip (7 days) + time grid, inside the slot picker. */
+/** Slot picker: month calendar + times (wide) / day strip + times (narrow). Lives inside its @container. */
 export function SlotPickerSkeleton({ label }: { label?: string }) {
-  return (
-    <SkeletonRegion label={label} className="space-y-4">
-      <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-        {Array.from({ length: 7 }, (_, i) => (
-          <Sk key={i} className="h-[4.25rem] rounded-xl sm:h-[4.75rem] sm:rounded-2xl" />
-        ))}
-      </div>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+  const times = (
+    <div className="space-y-3">
+      <Sk className="h-4 w-40" />
+      <Sk className="h-3 w-24" />
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2">
         {Array.from({ length: 8 }, (_, i) => (
           <Sk key={i} className="h-11 rounded-xl" />
         ))}
       </div>
+    </div>
+  );
+  return (
+    <SkeletonRegion label={label} className="grid gap-5 @2xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] @2xl:gap-7">
+      <div className="hidden grid-cols-7 gap-1 @2xl:grid">
+        {Array.from({ length: 35 }, (_, i) => (
+          <Sk key={i} className="aspect-square rounded-2xl" />
+        ))}
+      </div>
+      <div className="flex gap-2 overflow-hidden @2xl:hidden">
+        {Array.from({ length: 6 }, (_, i) => (
+          <Sk key={i} className="h-[5.5rem] w-[4.5rem] shrink-0 rounded-[1.1rem]" />
+        ))}
+      </div>
+      {times}
     </SkeletonRegion>
   );
 }
