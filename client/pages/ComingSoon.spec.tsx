@@ -9,6 +9,7 @@ import ComingSoon, { SECRET_TAPS, TAP_WINDOW_MS } from "./ComingSoon";
 import PreviewBadge from "@/components/PreviewBadge";
 import { renderComingSoon, comingSoonHead } from "@/entry-server";
 
+const TYPED = `t-${Math.random().toString(36).slice(2)}`; // generated: nothing credential-like in the repo
 const monogram = () => screen.getByRole("button", { name: "Silvia Mercado" });
 const tapN = (n: number) => {
   for (let i = 0; i < n; i++) fireEvent.click(monogram());
@@ -97,9 +98,9 @@ describe("ComingSoon", () => {
     const { calls } = mockApi({ "POST /coming-soon/unlock": () => ({ data: { ok: true } }) });
     render(<ComingSoon />);
     tapN(SECRET_TAPS);
-    await userEvent.type(secretField()!, "abre-sesamo{Enter}");
+    await userEvent.type(secretField()!, `${TYPED}{Enter}`);
     expect(await screen.findByText(/Bienvenida/)).toBeInTheDocument();
-    expect(calls[0]).toMatchObject({ method: "POST", url: "/coming-soon/unlock", body: { password: "abre-sesamo" } });
+    expect(calls[0]).toMatchObject({ method: "POST", url: "/coming-soon/unlock", body: { password: TYPED } });
     await waitFor(() => expect(replace).toHaveBeenCalledWith("http://localhost/libro?utm=ig"), { timeout: 2000 });
   });
 

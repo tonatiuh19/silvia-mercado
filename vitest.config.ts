@@ -19,7 +19,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: { alias },
   test: {
-    env: { VITEST: "true" },
+    // Never inherit the "Próximamente" lock from a developer's .env (dotenv won't override these).
+          env: { VITEST: "true", COMING_SOON: "", COMING_SOON_PASSWORD: "", COMING_SOON_SECRET: "" },
     projects: [
       {
         plugins: [react()],
@@ -30,7 +31,8 @@ export default defineConfig({
           exclude: runDb ? ["node_modules/**"] : ["node_modules/**", "api/**/*.integration.test.ts"],
           globalSetup: runDb ? ["api/testGlobalSetup.ts"] : [],
           environment: "node",
-          env: { VITEST: "true" },
+          // Never inherit the "Próximamente" lock from a developer's .env (dotenv won't override these).
+          env: { VITEST: "true", COMING_SOON: "", COMING_SOON_PASSWORD: "", COMING_SOON_SECRET: "" },
           testTimeout: runDb ? 120_000 : 15_000,
           hookTimeout: runDb ? 90_000 : 15_000,
           maxWorkers: 4,
@@ -45,7 +47,8 @@ export default defineConfig({
           include: ["client/**/*.spec.tsx"],
           environment: "jsdom",
           setupFiles: ["client/test/setup.ts"],
-          env: { VITEST: "true" },
+          // Never inherit the "Próximamente" lock from a developer's .env (dotenv won't override these).
+          env: { VITEST: "true", COMING_SOON: "", COMING_SOON_PASSWORD: "", COMING_SOON_SECRET: "" },
           sequence: { groupOrder: 1 },
         },
       },

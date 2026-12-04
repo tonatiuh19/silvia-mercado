@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import middleware from "../middleware";
@@ -9,7 +10,9 @@ const TEASER = "<!doctype html><html><head><meta name=\"sm-coming-soon\" content
 const ENV_KEYS = ["COMING_SOON", "COMING_SOON_PASSWORD", "COMING_SOON_SECRET"] as const;
 let ctx: ReturnType<typeof setupTestApp>;
 
-const lock = (password = "abre-sesamo") => {
+/** Generated per run: no credential-looking literals in the repo (secret scanners). */
+const PREVIEW_PW = `t-${randomUUID()}`;
+const lock = (password = PREVIEW_PW) => {
   process.env.COMING_SOON = "true";
   process.env.COMING_SOON_PASSWORD = password;
 };
@@ -80,7 +83,7 @@ describe("while locked", () => {
   });
 
   it("wrong / empty / non-string passwords are rejected without a cookie", async () => {
-    for (const password of ["mal", "", "ABRE-SESAMO", 123, null, ["abre-sesamo"]]) {
+    for (const password of ["mal", "", PREVIEW_PW.toUpperCase(), 123, null, [PREVIEW_PW]]) {
       const r = await json(request(ctx.app), "post", "/api/coming-soon/unlock", { password });
       expect(r.status, JSON.stringify(password)).toBe(401);
       expect(r.body.error).toBe("errors.previewPassword");
@@ -98,7 +101,7 @@ describe("while locked", () => {
 
   it("right password → 30-day HttpOnly cookie → whole site works; lock clears it", async () => {
     const agent = request.agent(ctx.app);
-    const r = await agent.post("/api/coming-soon/unlock").set("Content-Type", "application/json").send({ password: "  abre-sesamo " });
+    const r = await agent.post("/api/coming-soon/unlock").set("Content-Type", "application/json").send({ password: `  ${PREVIEW_PW} ` });
     expect(r.status).toBe(200);
     const c = previewCookie(r)!;
     expect(c).toMatch(/HttpOnly/);
@@ -128,10 +131,10 @@ describe("while locked", () => {
   it("changing the password (or the secret) revokes every preview cookie", async () => {
     const token = signPreviewToken()!;
     expect(verifyPreviewToken(token)).toBe(true);
-    process.env.COMING_SOON_PASSWORD = "nueva";
+    process.env.COMING_SOON_PASSWORD = `${PREVIEW_PW}-2`;
     expect(verifyPreviewToken(token)).toBe(false);
-    process.env.COMING_SOON_PASSWORD = "abre-sesamo";
-    process.env.COMING_SOON_SECRET = "rotado";
+    process.env.COMING_SOON_PASSWORD = PREVIEW_PW;
+    process.env.COMING_SOON_SECRET = `${PREVIEW_PW}-rotated`;
     expect(verifyPreviewToken(token)).toBe(false);
   });
 
