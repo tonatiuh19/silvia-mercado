@@ -56,6 +56,7 @@ export async function purgeTestLeftovers(pool: Pool, opts: { dryRun?: boolean; p
   await pool.query(`DELETE FROM bookings WHERE user_id IN (${users})`, EMAIL_LIKE);
   await pool.query(`DELETE FROM orders WHERE user_id IN (${users})`, EMAIL_LIKE);
   await pool.query(`DELETE FROM users WHERE ${emailWhere("email")}`, EMAIL_LIKE);
+  await pool.query(`DELETE FROM admins WHERE ${emailWhere("email")}`, EMAIL_LIKE); // sessions / otps cascade
   await pool.query(`DELETE FROM leads WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM contact_messages WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM corporate_requests WHERE ${emailWhere("email")}`, EMAIL_LIKE);
@@ -77,6 +78,7 @@ async function purgeRun(pool: Pool, prefix: string): Promise<Leftovers> {
   await pool.query(`DELETE FROM bookings WHERE user_id IN (${users})`, like);
   await pool.query(`DELETE FROM orders WHERE user_id IN (${users})`, like);
   await pool.query(`DELETE FROM users WHERE email LIKE ?`, like);
+  await pool.query(`DELETE FROM admins WHERE email LIKE ?`, like);
   await pool.query(`DELETE FROM coupon_redemptions WHERE coupon_id IN (SELECT id FROM coupons WHERE code LIKE ?)`, like);
   await pool.query(`DELETE FROM coupons WHERE code LIKE ?`, like);
   for (const [table, col] of [["leads", "email"], ["contact_messages", "email"], ["corporate_requests", "email"], ["email_log", "to_email"], ["blog_posts", "slug"], ["testimonials", "first_name"], ["availability_blocks", "reason"], ["system_settings", "setting_key"]]) {

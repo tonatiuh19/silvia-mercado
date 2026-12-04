@@ -1,4 +1,5 @@
 import PreviewBadge from "./components/PreviewBadge";
+import AdminArea from "./pages/admin/AdminArea";
 import { lazy, Suspense, type ReactNode } from "react";
 import { Provider } from "react-redux";
 import { HelmetProvider } from "react-helmet-async";
@@ -48,6 +49,7 @@ const AdminTestimonios = lazy(() => import("@/pages/admin/Testimonios"));
 const AdminPrecios = lazy(() => import("@/pages/admin/Precios"));
 const AdminCupones = lazy(() => import("@/pages/admin/Cupones"));
 const AdminAjustes = lazy(() => import("@/pages/admin/Ajustes"));
+const AdminEquipo = lazy(() => import("@/pages/admin/Equipo"));
 
 function PageFallback() {
   return <div className="mx-auto my-16 h-64 max-w-5xl animate-pulse rounded-3xl bg-secondary" aria-busy />;
@@ -95,19 +97,20 @@ export function AppRoutes() {
 
       <Route path="/admin/entrar" element={s(<Entrar actor="admin" />)} />
       <Route path="/admin" element={s(<AdminShell />)}>
-        <Route index element={s(<AdminDashboard />)} />
-        <Route path="pedidos" element={s(<AdminPedidos />)} />
-        <Route path="pedidos/:id" element={s(<AdminPedidoDetalle />)} />
-        <Route path="citas" element={s(<AdminCitas />)} />
-        <Route path="disponibilidad" element={s(<AdminDisponibilidad />)} />
-        <Route path="contactos" element={s(<AdminContactos />)} />
-        <Route path="mensajes" element={s(<AdminMensajes />)} />
-        <Route path="blog" element={s(<AdminBlog />)} />
-        <Route path="blog/:id" element={s(<AdminBlogEditor />)} />
-        <Route path="testimonios" element={s(<AdminTestimonios />)} />
-        <Route path="precios" element={s(<AdminPrecios />)} />
-        <Route path="cupones" element={s(<AdminCupones />)} />
-        <Route path="ajustes" element={s(<AdminAjustes />)} />
+        <Route index element={s(<AdminArea area="dashboard"><AdminDashboard /></AdminArea>)} />
+        <Route path="pedidos" element={s(<AdminArea area="orders"><AdminPedidos /></AdminArea>)} />
+        <Route path="pedidos/:id" element={s(<AdminArea area="orders"><AdminPedidoDetalle /></AdminArea>)} />
+        <Route path="citas" element={s(<AdminArea area="agenda"><AdminCitas /></AdminArea>)} />
+        <Route path="disponibilidad" element={s(<AdminArea area="agenda"><AdminDisponibilidad /></AdminArea>)} />
+        <Route path="contactos" element={s(<AdminArea area="leads"><AdminContactos /></AdminArea>)} />
+        <Route path="mensajes" element={s(<AdminArea area="messages"><AdminMensajes /></AdminArea>)} />
+        <Route path="blog" element={s(<AdminArea area="blog"><AdminBlog /></AdminArea>)} />
+        <Route path="blog/:id" element={s(<AdminArea area="blog"><AdminBlogEditor /></AdminArea>)} />
+        <Route path="testimonios" element={s(<AdminArea area="testimonials"><AdminTestimonios /></AdminArea>)} />
+        <Route path="precios" element={s(<AdminArea area="prices"><AdminPrecios /></AdminArea>)} />
+        <Route path="cupones" element={s(<AdminArea area="coupons"><AdminCupones /></AdminArea>)} />
+        <Route path="ajustes" element={s(<AdminArea area="settings"><AdminAjustes /></AdminArea>)} />
+        <Route path="equipo" element={s(<AdminArea area="team"><AdminEquipo /></AdminArea>)} />
       </Route>
     </Routes>
   );

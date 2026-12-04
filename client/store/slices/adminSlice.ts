@@ -1,6 +1,8 @@
 import { createAsyncThunk, createSlice, isFulfilled, isPending, isRejected } from "@reduxjs/toolkit";
 import type {
+  AdminMember,
   AdminOrderPatch,
+  AdminRole,
   AdminProductPatch,
   AdminSettings,
   AdminStats,
@@ -38,6 +40,7 @@ type State = {
   products: Product[];
   settings: AdminSettings | null;
   coupons: Coupon[];
+  team: AdminMember[];
   /** Keyed by thunk type prefix, e.g. "admin/orders". */
   loading: Record<string, boolean>;
   saving: boolean;
@@ -58,6 +61,7 @@ const initialState: State = {
   contact: [],
   corporate: [],
   posts: [],
+  team: [],
   post: null,
   testimonials: [],
   products: [],
@@ -116,8 +120,12 @@ export const saveCoupon = call("admin/saveCoupon", async (q: { id: number | null
 export const deleteCoupon = call("admin/deleteCoupon", async (id: number) => (await api.delete(`/admin/coupons/${id}`), id));
 export const saveSettings = call("admin/saveSettings", async (values: Partial<AdminSettings>) => (await api.put<{ settings: AdminSettings }>("/admin/settings", values)).data.settings);
 
-const READS = [fetchStats, fetchOrders, fetchOrder, fetchBookings, fetchAvailabilityAdmin, fetchLeads, fetchMessages, fetchAdminPosts, fetchAdminPost, fetchTestimonials, fetchProducts, fetchSettings, fetchCoupons] as const;
-const WRITES = [patchOrder, patchBooking, saveRules, addBlock, deleteBlock, patchContact, patchCorporate, savePost, deletePost, saveTestimonial, deleteTestimonial, patchProduct, saveSettings, saveCoupon, deleteCoupon] as const;
+export const fetchTeam = call("admin/team", async () => (await api.get<{ admins: AdminMember[] }>("/admin/team")).data.admins);
+export const inviteMember = call("admin/inviteMember", async (body: { email: string; first_name?: string; last_name?: string; role: AdminRole }) => (await api.post<{ admin: AdminMember }>("/admin/team", body)).data.admin);
+export const updateMember = call("admin/updateMember", async (q: { id: number; patch: Partial<Pick<AdminMember, "role" | "active" | "first_name" | "last_name">> }) => (await api.patch<{ admin: AdminMember }>(`/admin/team/${q.id}`, q.patch)).data.admin);
+
+const READS = [fetchStats, fetchOrders, fetchOrder, fetchBookings, fetchAvailabilityAdmin, fetchLeads, fetchMessages, fetchAdminPosts, fetchAdminPost, fetchTestimonials, fetchProducts, fetchSettings, fetchCoupons, fetchTeam] as const;
+const WRITES = [patchOrder, patchBooking, saveRules, addBlock, deleteBlock, patchContact, patchCorporate, savePost, deletePost, saveTestimonial, deleteTestimonial, patchProduct, saveSettings, saveCoupon, deleteCoupon, inviteMember, updateMember] as const;
 
 const adminSlice = createSlice({
   name: "admin",
@@ -186,7 +194,12 @@ const adminSlice = createSlice({
         if (i >= 0) s.coupons[i] = a.payload;
         else s.coupons.unshift(a.payload);
       })
-      .addCase(deleteCoupon.fulfilled, (s, a) => void (s.coupons = s.coupons.filter((c) => c.id !== a.payload)));
+      .addCase(deleteCoupon.fulfilled, (s, a) => void (s.coupons = s.coupons.filter((c) => c.id !== a.payload)))
+      .addCase(fetchTeam.fulfilled, (s, a) => void (s.team = a.payload))
+      .addCase(inviteMember.fulfilled, (s, a) => void s.team.push(a.payload))
+      .addCase(updateMember.fulfilled, (s, a) => {
+        s.team = s.team.map((m) => (m.id === a.payload.id ? a.payload : m));
+      });
     // Generic loading / saving flags via matchers (a second addCase for the same type would throw).
     const prefix = (type: string) => type.slice(0, type.lastIndexOf("/"));
     b.addMatcher(isPending(...READS), (s, a) => {

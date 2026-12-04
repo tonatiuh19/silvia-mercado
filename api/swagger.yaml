@@ -290,7 +290,7 @@ paths:
       summary: Email a 6-digit code (creates the customer account on first use)
       description: |
         Rate limits: 20 requests / 15 min per IP, 5 codes / 15 min per user (429 errors.tooManyCodes). Codes expire in 10 min.
-        actor=admin only sends to ADMIN_EMAILS or existing admins; unknown emails get the same 200 without a code.
+        actor=admin only sends to active staff in the admins table; unknown or deactivated emails get the same 200 without a code.
         Honeypot `website` filled → 200, nothing happens.
       requestBody:
         content:
@@ -517,6 +517,24 @@ paths:
       security: [{ customer: [] }]
       summary: "Bookings, each with manage_url when it can still change"
       responses: { "200": { description: "{ bookings: (Booking & { manage_url })[] }" } }
+
+  /api/admin/team:
+    get:
+      tags: [Admin]
+      summary: Staff list (owners only)
+      responses: { "200": { description: "{ admins: AdminMember[] }" }, "403": { description: errors.forbidden } }
+    post:
+      tags: [Admin]
+      summary: Add a staff member (owner / admin / content) and email them an invite
+      responses: { "201": { description: "{ admin }" }, "409": { description: errors.adminExists } }
+
+  /api/admin/team/{id}:
+    patch:
+      tags: [Admin]
+      summary: Change role, name or active (deactivating ends their sessions); never removes the last active owner
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: "{ admin }" }, "409": { description: errors.lastOwner } }
 
   /api/admin/stats:
     get: { tags: [Admin], security: [{ admin: [] }], summary: Month KPIs (one query), responses: { "200": { description: "{ stats: AdminStats }" } } }

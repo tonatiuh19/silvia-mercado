@@ -23,6 +23,8 @@ import { Resend } from "resend";
 import Stripe from "stripe";
 import type {
   Actor,
+  AdminMember,
+  AdminRole,
   AdminOrderPatch,
   AdminProductPatch,
   AdminSettings,
@@ -100,13 +102,6 @@ function shouldDeliverEmail(): boolean {
   return true;
 }
 
-function adminEmailsFromEnv(): string[] {
-  return String(process.env.ADMIN_EMAILS || "")
-    .split(",")
-    .map((e) => normalizeEmail(e))
-    .filter(Boolean);
-}
-
 function pepper(): string {
   return String(process.env.JWT_SECRET || "dev-only-pepper");
 }
@@ -123,6 +118,11 @@ export function randomToken(bytes = 32): string {
 
 export function hashOtp(code: string, userId: number): string {
   return sha256(`${pepper()}:otp:${userId}:${code}`);
+}
+
+/** Staff codes live in their own table and hash namespace: a customer code can never open the panel. */
+export function hashAdminOtp(code: string, adminId: number): string {
+  return sha256(`${pepper()}:admin-otp:${adminId}:${code}`);
 }
 
 export function generateOtpCode(): string {
@@ -878,6 +878,18 @@ export function tplBookingChange(opts: { kind: "rescheduled" | "cancelled" | "re
   return { subject, html };
 }
 
+const ADMIN_ROLE_LABEL: Record<AdminRole, string> = { owner: "Dueña / dueño", admin: "Administración", content: "Contenido" };
+
+export function tplAdminInvite(opts: { firstName: string | null; role: AdminRole; invitedBy: string | null; loginUrl: string }): { subject: string; html: string } {
+  const subject = "Tienes acceso al panel de Silvia Mercado";
+  const html = emailLayout({
+    title: subject,
+    preheader: "Entra con tu correo, sin contraseña.",
+    bodyHtml: `${h1(hola(opts.firstName))}${p(`${opts.invitedBy ? `${escapeHtml(opts.invitedBy)} te dio` : "Tienes"} acceso al panel de administración como <strong>${ADMIN_ROLE_LABEL[opts.role]}</strong>.`)}${p("Entra con este mismo correo: te enviaremos un código de 6 dígitos cada vez, no necesitas contraseña.")}${emailButton(opts.loginUrl, "Entrar al panel")}${small("Si no esperabas este correo, ignóralo.")}`,
+  });
+  return { subject, html };
+}
+
 export function tplAdminNotice(opts: { title: string; rows: Array<[string, string]>; link?: string }): { subject: string; html: string } {
   const subject = `[Sitio] ${opts.title}`;
   const html = emailLayout({
@@ -941,6 +953,7 @@ export type UserRow = {
   created_at: string;
 };
 
+export type AdminRow = { id: number; email: string; first_name: string | null; last_name: string | null; role: AdminRole; active: boolean; last_login_at: string | null; created_by: number | null; created_at: string };
 export type OtpRow = { id: number; user_id: number; code_hash: string; attempts: number; expires_at: string; consumed_at: string | null; created_at: string };
 
 export type BookingRow = {
@@ -1020,6 +1033,22 @@ export interface Repo {
   getSessionUser(tokenHash: string, nowIso: string): Promise<UserRow | null>;
   deleteSession(tokenHash: string): Promise<void>;
   purgeExpiredAuth(nowIso: string): Promise<void>;
+  // Staff (table admins + admin_otp_codes + admin_sessions)
+  getAdminByEmail(email: string): Promise<AdminRow | null>;
+  getAdminById(id: number): Promise<AdminRow | null>;
+  listAdmins(): Promise<AdminRow[]>;
+  createAdmin(a: { email: string; first_name: string | null; last_name: string | null; role: AdminRole; created_by: number | null }): Promise<AdminRow>;
+  updateAdmin(id: number, patch: Partial<Pick<AdminRow, "first_name" | "last_name" | "role" | "active" | "last_login_at">>): Promise<void>;
+  countAdminOtpsSince(adminId: number, sinceIso: string): Promise<number>;
+  createAdminOtp(o: { admin_id: number; code_hash: string; expires_at: string; ip: string | null }): Promise<number>;
+  getActiveAdminOtp(adminId: number, nowIso: string): Promise<OtpRow | null>;
+  bumpAdminOtpAttempts(id: number): Promise<void>;
+  consumeAdminOtp(id: number): Promise<void>;
+  createAdminSession(s: { admin_id: number; token_hash: string; expires_at: string; ip: string | null; ua: string | null }): Promise<void>;
+  /** Only active staff: deactivating someone ends their access on the next request. */
+  getSessionAdmin(tokenHash: string, nowIso: string): Promise<AdminRow | null>;
+  deleteAdminSession(tokenHash: string): Promise<void>;
+  deleteAdminSessionsFor(adminId: number): Promise<void>;
   // settings
   getSettings(): Promise<Record<string, string>>;
   setSettings(values: Record<string, string>): Promise<void>;
@@ -1141,6 +1170,10 @@ const json = <T>(v: unknown, fallback: T): T => {
     return fallback;
   }
 };
+
+function mapAdmin(r: RowDataPacket): AdminRow {
+  return { id: Number(r.id), email: r.email, first_name: r.first_name ?? null, last_name: r.last_name ?? null, role: r.role, active: Boolean(Number(r.active)), last_login_at: toIso(r.last_login_at), created_by: r.created_by == null ? null : Number(r.created_by), created_at: toIso(r.created_at)! };
+}
 
 function mapUser(r: RowDataPacket): UserRow {
   return {
@@ -1407,6 +1440,60 @@ export function createSqlRepo(pool: Pool): Repo {
     async purgeExpiredAuth(nowIso) {
       await exec(`DELETE FROM sessions WHERE expires_at < ?`, [toSqlDate(nowIso)]);
       await exec(`DELETE FROM otp_codes WHERE expires_at < DATE_SUB(?, INTERVAL 1 DAY)`, [toSqlDate(nowIso)]);
+      await exec(`DELETE FROM admin_sessions WHERE expires_at < ?`, [toSqlDate(nowIso)]);
+      await exec(`DELETE FROM admin_otp_codes WHERE expires_at < DATE_SUB(?, INTERVAL 1 DAY)`, [toSqlDate(nowIso)]);
+    },
+    async getAdminByEmail(email) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM admins WHERE email = ? LIMIT 1`, [email]);
+      return rows[0] ? mapAdmin(rows[0]) : null;
+    },
+    async getAdminById(id) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM admins WHERE id = ? LIMIT 1`, [id]);
+      return rows[0] ? mapAdmin(rows[0]) : null;
+    },
+    async listAdmins() {
+      return (await q<RowDataPacket[]>(`SELECT * FROM admins ORDER BY active DESC, FIELD(role, 'owner', 'admin', 'content'), email`)).map(mapAdmin);
+    },
+    async createAdmin(a) {
+      const r = await exec(`INSERT INTO admins (email, first_name, last_name, role, created_by) VALUES (?, ?, ?, ?, ?)`, [a.email, a.first_name, a.last_name, a.role, a.created_by]);
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM admins WHERE id = ? LIMIT 1`, [r.insertId]);
+      return mapAdmin(rows[0]);
+    },
+    async updateAdmin(id, patch) {
+      const s = sqlSet(patch as any, { first_name: same, last_name: same, role: same, active: b01, last_login_at: dt });
+      if (s.sql) await exec(`UPDATE admins SET ${s.sql} WHERE id = ?`, [...s.params, id]);
+    },
+    async countAdminOtpsSince(adminId, sinceIso) {
+      const rows = await q<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM admin_otp_codes WHERE admin_id = ? AND created_at >= ?`, [adminId, toSqlDate(sinceIso)]);
+      return Number(rows[0]?.n || 0);
+    },
+    async createAdminOtp(o) {
+      const r = await exec(`INSERT INTO admin_otp_codes (admin_id, code_hash, expires_at, ip_address) VALUES (?, ?, ?, ?)`, [o.admin_id, o.code_hash, toSqlDate(o.expires_at), o.ip]);
+      return r.insertId;
+    },
+    async getActiveAdminOtp(adminId, nowIso) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM admin_otp_codes WHERE admin_id = ? AND consumed_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 1`, [adminId, toSqlDate(nowIso)]);
+      const r = rows[0];
+      return r ? { id: Number(r.id), user_id: Number(r.admin_id), code_hash: r.code_hash, attempts: Number(r.attempts), expires_at: toIso(r.expires_at)!, consumed_at: toIso(r.consumed_at), created_at: toIso(r.created_at)! } : null;
+    },
+    async bumpAdminOtpAttempts(id) {
+      await exec(`UPDATE admin_otp_codes SET attempts = attempts + 1 WHERE id = ?`, [id]);
+    },
+    async consumeAdminOtp(id) {
+      await exec(`UPDATE admin_otp_codes SET consumed_at = UTC_TIMESTAMP() WHERE id = ?`, [id]);
+    },
+    async createAdminSession(x) {
+      await exec(`INSERT INTO admin_sessions (admin_id, token_hash, expires_at, ip_address, user_agent) VALUES (?, ?, ?, ?, ?)`, [x.admin_id, x.token_hash, toSqlDate(x.expires_at), x.ip, x.ua]);
+    },
+    async getSessionAdmin(tokenHash, nowIso) {
+      const rows = await q<RowDataPacket[]>(`SELECT a.* FROM admin_sessions s JOIN admins a ON a.id = s.admin_id WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1 LIMIT 1`, [tokenHash, toSqlDate(nowIso)]);
+      return rows[0] ? mapAdmin(rows[0]) : null;
+    },
+    async deleteAdminSession(tokenHash) {
+      await exec(`DELETE FROM admin_sessions WHERE token_hash = ?`, [tokenHash]);
+    },
+    async deleteAdminSessionsFor(adminId) {
+      await exec(`DELETE FROM admin_sessions WHERE admin_id = ?`, [adminId]);
     },
     async getSettings() {
       const rows = await q<RowDataPacket[]>(`SELECT setting_key, setting_value FROM system_settings`);
@@ -1914,7 +2001,9 @@ const intSetting = (v: string, fallback: number) => (Number.isFinite(Number(v)) 
 async function adminNotifyEmails(): Promise<string[]> {
   const s = await readSettings();
   const list = (s.admin_notify_email || "").split(",").map(normalizeEmail).filter(isValidEmail);
-  return list.length ? list : adminEmailsFromEnv();
+  if (list.length) return list;
+  // No notification address configured: tell the active owners.
+  return (await repo().listAdmins()).filter((a) => a.active && a.role === "owner").map((a) => a.email);
 }
 
 async function notifyAdmins(title: string, rows: Array<[string, string]>, linkPath?: string) {
@@ -2079,7 +2168,15 @@ function orderPaymentRef(o: OrderRow): PaymentRef | null {
 // ─── Domain services ─────────────────────────────────────────────────────────
 
 function toAuthUser(u: UserRow): AuthUser {
-  return { id: u.id, email: u.email, first_name: u.first_name, last_name: u.last_name, phone: u.phone, role: u.role };
+  return { id: u.id, email: u.email, first_name: u.first_name, last_name: u.last_name, phone: u.phone, role: "customer" };
+}
+
+function toAuthAdmin(a: AdminRow): AuthUser {
+  return { id: a.id, email: a.email, first_name: a.first_name, last_name: a.last_name, phone: null, role: a.role };
+}
+
+function toAdminMember(a: AdminRow): AdminMember {
+  return { id: a.id, email: a.email, first_name: a.first_name, last_name: a.last_name, role: a.role, active: a.active, last_login_at: a.last_login_at, created_at: a.created_at };
 }
 
 function toBookingDto(b: BookingRow): Booking {
@@ -2667,7 +2764,7 @@ function comingSoonGuard(req: Request, res: Response, next: NextFunction) {
 
 // ─── 6. Express app ──────────────────────────────────────────────────────────
 
-type AuthedRequest = Request & { user?: UserRow; actor?: Actor };
+type AuthedRequest = Request & { user?: UserRow; admin?: AdminRow; actor?: Actor };
 
 class HttpError extends Error {
   constructor(public status: number, public key: string) {
@@ -2710,19 +2807,54 @@ function clearSessionCookie(res: Response, actor: Actor) {
   res.append("Set-Cookie", parts.join("; "));
 }
 
-async function sessionUser(req: Request, actor: Actor): Promise<UserRow | null> {
-  const token = parseCookies(req)[COOKIE[actor]];
-  if (!token) return null;
-  const user = await repo().getSessionUser(sha256(token), new Date().toISOString());
-  if (!user) return null;
-  if (actor === "admin" && user.role !== "admin") return null;
-  return user;
+async function sessionUser(req: Request): Promise<UserRow | null> {
+  const token = parseCookies(req)[COOKIE.customer];
+  return token ? repo().getSessionUser(sha256(token), new Date().toISOString()) : null;
 }
 
-function requireAuth(actor: Actor) {
+async function sessionAdmin(req: Request): Promise<AdminRow | null> {
+  const token = parseCookies(req)[COOKIE.admin];
+  return token ? repo().getSessionAdmin(sha256(token), new Date().toISOString()) : null;
+}
+
+/**
+ * Staff role per admin area. Mirrors shared/adminAccess.ts (the client hides what the API refuses);
+ * api/admins.test.ts checks both stay identical.
+ */
+export const ADMIN_ROUTE_ROLES = {
+  dashboard: ["owner", "admin"],
+  orders: ["owner", "admin"],
+  prices: ["owner"],
+  coupons: ["owner", "admin"],
+  agenda: ["owner", "admin"],
+  messages: ["owner", "admin"],
+  leads: ["owner", "admin"],
+  blog: ["owner", "admin", "content"],
+  testimonials: ["owner", "admin", "content"],
+  settings: ["owner"],
+  team: ["owner"],
+} as const satisfies Record<string, readonly AdminRole[]>;
+
+/** 401 without a staff session, 403 when the role can't use this area. */
+function requireAdmin(area: keyof typeof ADMIN_ROUTE_ROLES) {
   return async (req: AuthedRequest, res: Response, next: NextFunction) => {
     try {
-      const user = await sessionUser(req, actor);
+      const a = await sessionAdmin(req);
+      if (!a) return res.status(401).json({ error: "errors.unauthorized" });
+      if (!(ADMIN_ROUTE_ROLES[area] as readonly string[]).includes(a.role)) return res.status(403).json({ error: "errors.forbidden" });
+      req.admin = a;
+      req.actor = "admin";
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
+}
+
+function requireAuth(actor: "customer") {
+  return async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const user = await sessionUser(req);
       if (!user) return res.status(401).json({ error: "errors.unauthorized" });
       req.user = user;
       req.actor = actor;
@@ -2962,20 +3094,30 @@ function buildApp(): Express {
       const email = normalizeEmail(req.body?.email);
       if (!isValidEmail(email)) throw new HttpError(400, "validation.email");
       const r = repo();
-      let user = await r.getUserByEmail(email);
-      const allowAdmin = adminEmailsFromEnv().includes(email);
       if (actor === "admin") {
-        // Never reveal which emails are staff: unknown emails get the same answer, but no code.
-        if (!(user?.role === "admin" || allowAdmin)) return res.json({ sent: true });
-        if (!user) user = await r.createUser({ email, first_name: null, last_name: null, phone: null, role: "admin" });
-        else if (user.role !== "admin") await r.updateUser(user.id, { role: "admin" });
-      } else if (!user) {
+        // Staff come only from the admins table. Unknown / deactivated emails get the same answer, but no code.
+        const a = await r.getAdminByEmail(email);
+        if (!a || !a.active) return res.json({ sent: true });
+        const windowStart = new Date(Date.now() - OTP_WINDOW_MIN * 60_000).toISOString();
+        if ((await r.countAdminOtpsSince(a.id, windowStart)) >= OTP_MAX_PER_WINDOW) throw new HttpError(429, "errors.tooManyCodes");
+        const code = generateOtpCode();
+        const otpId = await r.createAdminOtp({ admin_id: a.id, code_hash: hashAdminOtp(code, a.id), expires_at: new Date(Date.now() + OTP_TTL_MIN * 60_000).toISOString(), ip: clientIp(req) });
+        const t = tplOtp({ code, actor });
+        const out = await deliverEmail(r, { to: email, subject: t.subject, html: t.html, template: "otp" });
+        if (!out.ok) {
+          await r.consumeAdminOtp(otpId);
+          throw new HttpError(502, "errors.otpSendFailed");
+        }
+        return res.json({ sent: true });
+      }
+      let user = await r.getUserByEmail(email);
+      if (!user) {
         user = await r.createUser({
           email,
           first_name: clampText(req.body?.first_name, 80) || null,
           last_name: clampText(req.body?.last_name, 80) || null,
           phone: normalizeMxPhone(req.body?.phone),
-          role: allowAdmin ? "admin" : "customer",
+          role: "customer",
         });
       }
       const since = new Date(Date.now() - OTP_WINDOW_MIN * 60_000).toISOString();
@@ -3001,8 +3143,28 @@ function buildApp(): Express {
       const code = String(req.body?.code || "").replace(/\D/g, "");
       if (!isValidEmail(email) || code.length !== 6) throw new HttpError(400, "validation.otpInvalid");
       const r = repo();
+      if (actor === "admin") {
+        const a = await r.getAdminByEmail(email);
+        if (!a || !a.active) throw new HttpError(400, "validation.otpInvalid");
+        const otp = await r.getActiveAdminOtp(a.id, new Date().toISOString());
+        if (!otp) throw new HttpError(400, "validation.otpExpired");
+        if (otp.attempts >= OTP_MAX_ATTEMPTS) throw new HttpError(429, "errors.otpLocked");
+        const expected = Buffer.from(otp.code_hash, "hex");
+        const given = Buffer.from(hashAdminOtp(code, a.id), "hex");
+        if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {
+          await r.bumpAdminOtpAttempts(otp.id);
+          throw new HttpError(400, "validation.otpInvalid");
+        }
+        await r.consumeAdminOtp(otp.id);
+        const token = randomToken(32);
+        const expires = new Date(Date.now() + SESSION_DAYS.admin * 86400_000);
+        await r.createAdminSession({ admin_id: a.id, token_hash: sha256(token), expires_at: expires.toISOString(), ip: clientIp(req), ua: clampText(req.headers["user-agent"], 255) || null });
+        await r.updateAdmin(a.id, { last_login_at: new Date().toISOString() });
+        setSessionCookie(res, "admin", token, expires);
+        return res.json({ user: toAuthAdmin(a) });
+      }
       const user = await r.getUserByEmail(email);
-      if (!user || (actor === "admin" && user.role !== "admin")) throw new HttpError(400, "validation.otpInvalid");
+      if (!user) throw new HttpError(400, "validation.otpInvalid");
       const otp = await r.getActiveOtp(user.id, new Date().toISOString());
       if (!otp) throw new HttpError(400, "validation.otpExpired");
       if (otp.attempts >= OTP_MAX_ATTEMPTS) throw new HttpError(429, "errors.otpLocked");
@@ -3025,8 +3187,12 @@ function buildApp(): Express {
   app.get(
     "/api/auth/me",
     h(async (req, res) => {
-      const actor: Actor = req.query.actor === "admin" ? "admin" : "customer";
-      const user = await sessionUser(req, actor);
+      if (req.query.actor === "admin") {
+        const a = await sessionAdmin(req);
+        if (!a) return res.status(401).json({ error: "errors.unauthorized" });
+        return res.json({ user: toAuthAdmin(a) });
+      }
+      const user = await sessionUser(req);
       if (!user) return res.status(401).json({ error: "errors.unauthorized" });
       res.json({ user: toAuthUser(user) });
     }),
@@ -3037,7 +3203,7 @@ function buildApp(): Express {
     h(async (req, res) => {
       const actor: Actor = req.body?.actor === "admin" ? "admin" : "customer";
       const token = parseCookies(req)[COOKIE[actor]];
-      if (token) await repo().deleteSession(sha256(token));
+      if (token) await (actor === "admin" ? repo().deleteAdminSession(sha256(token)) : repo().deleteSession(sha256(token)));
       clearSessionCookie(res, actor);
       res.json({ ok: true });
     }),
@@ -3493,11 +3659,85 @@ function buildApp(): Express {
   );
 
   // ── Admin ──
-  const admin = requireAuth("admin");
+  const adm = {
+    dashboard: requireAdmin("dashboard"),
+    orders: requireAdmin("orders"),
+    prices: requireAdmin("prices"),
+    coupons: requireAdmin("coupons"),
+    agenda: requireAdmin("agenda"),
+    messages: requireAdmin("messages"),
+    leads: requireAdmin("leads"),
+    blog: requireAdmin("blog"),
+    testimonials: requireAdmin("testimonials"),
+    settings: requireAdmin("settings"),
+    team: requireAdmin("team"),
+  };
+
+  // ── Team (owners only): staff live in `admins`; no env var decides who is staff ──
+  const isRole = (v: unknown): v is AdminRole => v === "owner" || v === "admin" || v === "content";
+  /** Never leave the panel without an active owner. */
+  const assertKeepsAnOwner = async (target: AdminRow, next: { role?: AdminRole; active?: boolean }) => {
+    const losesOwner = target.role === "owner" && target.active && ((next.role && next.role !== "owner") || next.active === false);
+    if (!losesOwner) return;
+    const owners = (await repo().listAdmins()).filter((a) => a.role === "owner" && a.active);
+    if (owners.length <= 1) throw new HttpError(409, "errors.lastOwner");
+  };
+
+  app.get(
+    "/api/admin/team",
+    adm.team,
+    h(async (_req, res) => {
+      res.json({ admins: (await repo().listAdmins()).map(toAdminMember) });
+    }),
+  );
+
+  app.post(
+    "/api/admin/team",
+    adm.team,
+    h(async (req, res) => {
+      const email = normalizeEmail(req.body?.email);
+      if (!isValidEmail(email)) throw new HttpError(400, "validation.email");
+      if (!isRole(req.body?.role)) throw new HttpError(400, "validation.role");
+      const r = repo();
+      if (await r.getAdminByEmail(email)) throw new HttpError(409, "errors.adminExists");
+      const created = await r.createAdmin({ email, first_name: clampText(req.body?.first_name, 80) || null, last_name: clampText(req.body?.last_name, 80) || null, role: req.body.role, created_by: req.admin!.id });
+      const inviter = [req.admin!.first_name, req.admin!.last_name].filter(Boolean).join(" ") || null;
+      const t = tplAdminInvite({ firstName: created.first_name, role: created.role, invitedBy: inviter, loginUrl: `${APP_URL}/admin/entrar` });
+      await deliverEmail(r, { to: email, subject: t.subject, html: t.html, template: "admin_invite" });
+      res.status(201).json({ admin: toAdminMember(created) });
+    }),
+  );
+
+  app.patch(
+    "/api/admin/team/:id",
+    adm.team,
+    h(async (req, res) => {
+      const r = repo();
+      const target = await r.getAdminById(parseId(req.params.id));
+      if (!target) throw new HttpError(404, "errors.notFound");
+      const patch: { role?: AdminRole; active?: boolean; first_name?: string | null; last_name?: string | null } = {};
+      if (req.body?.role !== undefined) {
+        if (!isRole(req.body.role)) throw new HttpError(400, "validation.role");
+        patch.role = req.body.role;
+      }
+      if (req.body?.active !== undefined) {
+        if (typeof req.body.active !== "boolean") throw new HttpError(400, "validation.invalid");
+        patch.active = req.body.active;
+      }
+      if (req.body?.first_name !== undefined) patch.first_name = clampText(req.body.first_name, 80) || null;
+      if (req.body?.last_name !== undefined) patch.last_name = clampText(req.body.last_name, 80) || null;
+      await assertKeepsAnOwner(target, patch);
+      await r.updateAdmin(target.id, patch);
+      // Deactivated staff are signed out everywhere right away.
+      if (patch.active === false) await r.deleteAdminSessionsFor(target.id);
+      res.json({ admin: toAdminMember((await r.getAdminById(target.id))!) });
+    }),
+  );
+
 
   app.get(
     "/api/admin/stats",
-    admin,
+    adm.dashboard,
     h(async (_req, res) => {
       const now = new Date();
       res.json({ stats: await repo().adminStats(monthStartIso(now), now.toISOString()) });
@@ -3506,7 +3746,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/orders",
-    admin,
+    adm.orders,
     h(async (req, res) => {
       const r = repo();
       const status = String(req.query.status || "");
@@ -3519,7 +3759,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/orders/:id",
-    admin,
+    adm.orders,
     h(async (req, res) => {
       const o = await repo().getOrder(parseId(req.params.id));
       if (!o) throw new HttpError(404, "errors.notFound");
@@ -3529,7 +3769,7 @@ function buildApp(): Express {
 
   app.patch(
     "/api/admin/orders/:id",
-    admin,
+    adm.orders,
     h(async (req, res) => {
       const r = repo();
       const id = parseId(req.params.id);
@@ -3565,7 +3805,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/bookings",
-    admin,
+    adm.agenda,
     h(async (req, res) => {
       const scope = req.query.scope === "past" ? "past" : "upcoming";
       const now = new Date().toISOString();
@@ -3579,7 +3819,7 @@ function buildApp(): Express {
 
   app.patch(
     "/api/admin/bookings/:id",
-    admin,
+    adm.agenda,
     h(async (req, res) => {
       const r = repo();
       const b = await r.getBooking(parseId(req.params.id));
@@ -3598,7 +3838,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/availability",
-    admin,
+    adm.agenda,
     h(async (_req, res) => {
       const r = repo();
       const now = new Date();
@@ -3609,7 +3849,7 @@ function buildApp(): Express {
 
   app.put(
     "/api/admin/availability",
-    admin,
+    adm.agenda,
     h(async (req, res) => {
       const rules = validateAvailabilityRules(req.body?.rules);
       if (typeof rules === "string") throw new HttpError(400, rules);
@@ -3620,7 +3860,7 @@ function buildApp(): Express {
 
   app.post(
     "/api/admin/availability/blocks",
-    admin,
+    adm.agenda,
     h(async (req, res) => {
       const start = new Date(String(req.body?.starts_at || ""));
       const end = new Date(String(req.body?.ends_at || ""));
@@ -3632,7 +3872,7 @@ function buildApp(): Express {
 
   app.delete(
     "/api/admin/availability/blocks/:id",
-    admin,
+    adm.agenda,
     h(async (req, res) => {
       await repo().deleteBlock(parseId(req.params.id));
       res.json({ ok: true });
@@ -3641,7 +3881,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/leads",
-    admin,
+    adm.leads,
     h(async (_req, res) => {
       const leads = await repo().listLeads(1000);
       res.json({ leads: leads.map(({ confirm_token_hash, unsubscribe_token, nurture_last_at, unsubscribed_at, ...l }) => l) });
@@ -3650,7 +3890,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/leads.csv",
-    admin,
+    adm.leads,
     h(async (_req, res) => {
       const leads = await repo().listLeads(10000);
       const lines = [["email", "nombre", "origen", "estado", "confirmado", "creado"].join(","), ...leads.map((l) => [l.email, l.first_name, l.source, l.status, l.confirmed_at, l.created_at].map(csvCell).join(","))];
@@ -3662,7 +3902,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/messages",
-    admin,
+    adm.messages,
     h(async (_req, res) => {
       const r = repo();
       const [contact, corporate] = await Promise.all([r.listContactMessages(300), r.listCorporateRequests(300)]);
@@ -3672,7 +3912,7 @@ function buildApp(): Express {
 
   app.patch(
     "/api/admin/contact/:id",
-    admin,
+    adm.messages,
     h(async (req, res) => {
       const status = req.body?.status;
       if (!["new", "replied", "archived"].includes(status)) throw new HttpError(400, "validation.status");
@@ -3683,7 +3923,7 @@ function buildApp(): Express {
 
   app.patch(
     "/api/admin/corporate/:id",
-    admin,
+    adm.messages,
     h(async (req, res) => {
       const status = req.body?.status;
       if (!["new", "quoted", "won", "lost", "archived"].includes(status)) throw new HttpError(400, "validation.status");
@@ -3694,7 +3934,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/products",
-    admin,
+    adm.coupons,
     h(async (_req, res) => {
       res.json({ products: await repo().listProducts() });
     }),
@@ -3702,7 +3942,7 @@ function buildApp(): Express {
 
   app.patch(
     "/api/admin/products/:sku",
-    admin,
+    adm.prices,
     h(async (req, res) => {
       const r = repo();
       const sku = String(req.params.sku);
@@ -3732,7 +3972,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/settings",
-    admin,
+    adm.settings,
     h(async (_req, res) => {
       res.json({ settings: await readSettings() });
     }),
@@ -3740,7 +3980,7 @@ function buildApp(): Express {
 
   app.put(
     "/api/admin/settings",
-    admin,
+    adm.settings,
     h(async (req, res) => {
       const values: Record<string, string> = {};
       for (const k of SETTING_KEYS) {
@@ -3765,7 +4005,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/coupons",
-    admin,
+    adm.coupons,
     h(async (_req, res) => {
       res.json({ coupons: await repo().listCoupons() });
     }),
@@ -3784,7 +4024,7 @@ function buildApp(): Express {
 
   app.post(
     "/api/admin/coupons",
-    admin,
+    adm.coupons,
     h(async (req, res) => {
       res.status(201).json({ coupon: await saveCoupon(req, null) });
     }),
@@ -3792,7 +4032,7 @@ function buildApp(): Express {
 
   app.put(
     "/api/admin/coupons/:id",
-    admin,
+    adm.coupons,
     h(async (req, res) => {
       res.json({ coupon: await saveCoupon(req, parseId(req.params.id)) });
     }),
@@ -3800,7 +4040,7 @@ function buildApp(): Express {
 
   app.delete(
     "/api/admin/coupons/:id",
-    admin,
+    adm.coupons,
     h(async (req, res) => {
       const out = await repo().deleteCoupon(parseId(req.params.id));
       if (out === "not_found") throw new HttpError(404, "errors.notFound");
@@ -3811,7 +4051,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/testimonials",
-    admin,
+    adm.testimonials,
     h(async (_req, res) => {
       res.json({ testimonials: await repo().listTestimonials(false) });
     }),
@@ -3819,7 +4059,7 @@ function buildApp(): Express {
 
   app.post(
     "/api/admin/testimonials",
-    admin,
+    adm.testimonials,
     h(async (req, res) => {
       const v = validateTestimonial(req.body);
       if (!v.ok) throw new HttpError(400, v.error);
@@ -3831,7 +4071,7 @@ function buildApp(): Express {
 
   app.put(
     "/api/admin/testimonials/:id",
-    admin,
+    adm.testimonials,
     h(async (req, res) => {
       const v = validateTestimonial(req.body);
       if (!v.ok) throw new HttpError(400, v.error);
@@ -3844,7 +4084,7 @@ function buildApp(): Express {
 
   app.delete(
     "/api/admin/testimonials/:id",
-    admin,
+    adm.testimonials,
     h(async (req, res) => {
       if (!(await repo().deleteTestimonial(parseId(req.params.id)))) throw new HttpError(404, "errors.notFound");
       void requestRebuild("testimonial");
@@ -3854,7 +4094,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/blog",
-    admin,
+    adm.blog,
     h(async (_req, res) => {
       res.json({ posts: await repo().listBlogPosts({ publishedOnly: false, limit: 500 }) });
     }),
@@ -3862,7 +4102,7 @@ function buildApp(): Express {
 
   app.get(
     "/api/admin/blog/:id",
-    admin,
+    adm.blog,
     h(async (req, res) => {
       const post = await repo().getBlogPost(parseId(req.params.id));
       if (!post) throw new HttpError(404, "errors.notFound");
@@ -3886,7 +4126,7 @@ function buildApp(): Express {
 
   app.post(
     "/api/admin/blog",
-    admin,
+    adm.blog,
     h(async (req, res) => {
       res.status(201).json({ post: await saveBlog(req, null) });
     }),
@@ -3894,7 +4134,7 @@ function buildApp(): Express {
 
   app.put(
     "/api/admin/blog/:id",
-    admin,
+    adm.blog,
     h(async (req, res) => {
       res.json({ post: await saveBlog(req, parseId(req.params.id)) });
     }),
@@ -3902,7 +4142,7 @@ function buildApp(): Express {
 
   app.delete(
     "/api/admin/blog/:id",
-    admin,
+    adm.blog,
     h(async (req, res) => {
       if (!(await repo().deleteBlogPost(parseId(req.params.id)))) throw new HttpError(404, "errors.notFound");
       res.json({ ok: true });

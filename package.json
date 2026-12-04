@@ -22,7 +22,8 @@
     "stripe:listen": "bash scripts/stripe-webhook.sh listen",
     "test:coverage": "vitest --run --coverage --coverage.provider=v8 --coverage.include='api/index.ts' --coverage.include='client/**/*.{ts,tsx}' --coverage.exclude='client/**/*.spec.*' --coverage.exclude='client/test/**' --coverage.exclude='client/main.tsx' --coverage.thresholds.lines=85 --coverage.thresholds.branches=78 --coverage.thresholds.functions=78",
     "db:schema": "bash scripts/dump-schema.sh",
-    "build:spa": "vite build"
+    "build:spa": "vite build",
+    "admin:add": "npx tsx scripts/admin-add.ts"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.3.0",

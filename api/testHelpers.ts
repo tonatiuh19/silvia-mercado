@@ -2,6 +2,7 @@
  * Shared test harness: the real Express app on the in-memory repo + a fake Stripe.
  * Never touches the network: emails are dry-runs (notifySandbox under VITEST), payments are faked.
  */
+import type { AdminRole } from "../shared/api";
 import request from "supertest";
 import type { Express } from "express";
 import {
@@ -91,8 +92,11 @@ export const lastPaymentRef = (repo: ReturnType<typeof createMemoryRepo>) => {
   return (o.stripe_subscription_id || o.stripe_payment_intent)!;
 };
 
+let currentRepo: ReturnType<typeof createMemoryRepo> | null = null;
+
 export function setupTestApp(): { app: Express; repo: ReturnType<typeof createMemoryRepo>; payments: FakePayments } {
   const repo = createMemoryRepo();
+  currentRepo = repo;
   const payments = createFakePayments();
   __testSetRepo(repo);
   __testSetPayments(payments);
@@ -105,8 +109,22 @@ export function lastEmailTo(to: string, template?: string) {
   return list[list.length - 1];
 }
 
-/** Passwordless sign-in through the real routes; returns an agent carrying the session cookie. */
-export async function signIn(app: Express, email: string, actor: "customer" | "admin" = "customer") {
+/** Adds a staff member to the current in-memory repo (staff come from the `admins` table, never env). */
+export async function seedAdmin(email: string, role: AdminRole = "owner", over: { active?: boolean } = {}) {
+  const repo = currentRepo!;
+  const e = email.trim().toLowerCase();
+  const existing = await repo.getAdminByEmail(e);
+  const a = existing ?? (await repo.createAdmin({ email: e, first_name: null, last_name: null, role, created_by: null }));
+  await repo.updateAdmin(a.id, { role, ...over });
+  return (await repo.getAdminById(a.id))!;
+}
+
+/**
+ * Passwordless sign-in through the real routes; returns an agent carrying the session cookie.
+ * actor "admin": the email is seeded as staff first (owner unless `role` says otherwise).
+ */
+export async function signIn(app: Express, email: string, actor: "customer" | "admin" = "customer", role: AdminRole = "owner") {
+  if (actor === "admin") await seedAdmin(email, role);
   const agent = request.agent(app);
   const r1 = await agent.post("/api/auth/otp/request").set("Content-Type", "application/json").send({ email, actor });
   if (r1.status !== 200) throw new Error(`otp request ${r1.status} ${JSON.stringify(r1.body)}`);

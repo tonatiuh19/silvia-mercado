@@ -6,10 +6,8 @@ let ctx: ReturnType<typeof setupTestApp>;
 let admin: Awaited<ReturnType<typeof signIn>>;
 
 beforeAll(() => {
-  process.env.ADMIN_EMAILS = "silvia@example.com";
 });
 afterAll(() => {
-  delete process.env.ADMIN_EMAILS;
 });
 beforeEach(async () => {
   ctx = setupTestApp();

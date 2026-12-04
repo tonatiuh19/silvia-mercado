@@ -9,10 +9,8 @@ const post = (over: Record<string, unknown> = {}) =>
   ctx.repo.createBlogPost({ slug: "ahorro-101", title: 'Ahorra "ya" & <bien>', excerpt: "Empieza hoy a ahorrar", body_md: "## Paso 1\n\n<script>alert(1)</script> **Ahorra**", category: "ahorro", cover_url: null, cta: "libro", status: "published", published_at: "2030-01-01T12:00:00.000Z", ...over } as any);
 
 beforeAll(() => {
-  process.env.ADMIN_EMAILS = "silvia@example.com";
 });
 afterAll(() => {
-  delete process.env.ADMIN_EMAILS;
 });
 beforeEach(() => {
   ctx = setupTestApp();

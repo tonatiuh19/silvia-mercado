@@ -31,7 +31,7 @@ Production site + lightweight business platform for Silvia Mercado (certified fi
 - **DB:** TiDB Cloud Serverless (MySQL 8), `mysql2` pool; data access through the `Repo` interface
 - **Email:** Resend (`RESEND_API_KEY`, `SMTP_FROM`), branded HTML templates in `api/index.ts` (`emailLayout`, `tpl*`)
 - **Payments:** Stripe in MXN, embedded in the wizard (`client/components/wizard/PaymentStep.tsx`): split card Elements + OXXO tab for books (PaymentIntent, `allowed_payment_method_types`), card only for consultations, Coaching VIP as a monthly Subscription. Card data never touches our servers. The Stripe key in `.env` is a sandbox shared with other projects: never change its payment-method configuration
-- **Auth:** passwordless — 6-digit email OTP → HttpOnly session cookie (`sm_customer_sid`, `sm_admin_sid`). Admin access = `ADMIN_EMAILS`
+- **Auth:** passwordless — 6-digit email OTP → HttpOnly session cookie (`sm_customer_sid`, `sm_admin_sid`). Staff are rows in `admins` (roles `owner` / `admin` / `content`, own `admin_otp_codes` + `admin_sessions`); never env vars. Area → roles map: `shared/adminAccess.ts` (client) = `ADMIN_ROUTE_ROLES` (API, `requireAdmin(area)`), parity tested in `api/admins.test.ts`. First owner / lock-out recovery: `npm run admin:add -- email owner`; everyone else via Admin → Equipo. The last active owner can never be demoted or deactivated.
 - **Testing:** Vitest projects `node` (API) + `jsdom` (UI), supertest, Testing Library, Playwright (mobile audit)
 
 ## Project structure
@@ -82,7 +82,7 @@ npm run stripe:webhook    # Create the deployed webhook endpoint (secret → .en
 
 ## Environment
 
-See `.env.example`. Production needs (checked by the deploy script): `DB_*`, `RESEND_API_KEY`, `SMTP_FROM`, `JWT_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`, `CRON_SECRET`, `ADMIN_EMAILS`, `VITE_PUBLIC_SITE_URL`.
+See `.env.example`. Production needs (checked by the deploy script): `DB_*`, `RESEND_API_KEY`, `SMTP_FROM`, `JWT_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`, `CRON_SECRET`, `VITE_PUBLIC_SITE_URL`.
 
 ### Database cost (TiDB bills per request unit)
 - Settings are cached 30 s per instance (`readSettings`); every write calls `forgetSettings()`

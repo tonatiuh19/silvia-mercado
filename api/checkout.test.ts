@@ -89,7 +89,6 @@ describe("book checkout", () => {
     expect(done.body.order.invoice.rfc).toBe("GOMT800101AB1");
     expect(lastEmailTo("silvia@example.com", "admin_notice")!.html).toContain("GOMT800101AB1");
 
-    process.env.ADMIN_EMAILS = "silvia@example.com";
     const admin = await signIn(ctx.app, "silvia@example.com", "admin");
     const noTracking = await json(admin, "patch", `/api/admin/orders/${order.id}`, { status: "shipped" });
     expect(noTracking.body.error).toBe("validation.trackingRequired");
@@ -99,7 +98,6 @@ describe("book checkout", () => {
     expect(lastEmailTo("ana@example.com", "order_shipped")!.html).toContain("EST123");
     const back = await json(admin, "patch", `/api/admin/orders/${order.id}`, { status: "pending" });
     expect(back.body.error).toBe("errors.invalidTransition");
-    delete process.env.ADMIN_EMAILS;
   });
 
   it("a canceled PaymentIntent (e.g. OXXO voucher expired) cancels the order", async () => {

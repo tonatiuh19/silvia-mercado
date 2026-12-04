@@ -4,7 +4,7 @@
  * so route tests run in milliseconds with no network. `*.integration.test.ts` prove the SQL side.
  */
 import type { AdminStats, AvailabilityBlock, AvailabilityRule, BlogPost, ContactMessage, CorporateLead, Coupon, OrderItem, Product, Testimonial } from "../shared/api";
-import type { BookingRow, DownloadTokenRow, LeadRow, OrderRow, OtpRow, Range, Repo, UserRow } from "./index";
+import type { AdminRow, BookingRow, DownloadTokenRow, LeadRow, OrderRow, OtpRow, Range, Repo, UserRow } from "./index";
 
 const SEED_PRODUCTS: Array<Omit<Product, "id">> = [
   { sku: "book-digital", kind: "book", name: "Edición Digital", description: "Descarga inmediata", price_cents: 2900, compare_at_cents: null, billing: "one_time", duration_min: null, is_physical: false, includes_digital: true, includes_session_sku: null, features: ["PDF, EPUB y MOBI"], popular: false, active: true, sort_order: 1 },
@@ -43,6 +43,9 @@ function emptyState() {
     emails: [] as Array<{ to_email: string; template: string; status: string }>,
     coupons: [] as Coupon[],
     redemptions: [] as Array<{ coupon_id: number; order_id: number; user_id: number; discount_cents: number }>,
+    admins: [] as AdminRow[],
+    adminOtps: [] as OtpRow[],
+    adminSessions: [] as Array<{ admin_id: number; token_hash: string; expires_at: string }>,
     seq: 100,
   };
 }
@@ -115,6 +118,63 @@ export function createMemoryRepo(): Repo & { state: MemoryState } {
     },
     async purgeExpiredAuth(now) {
       s.sessions = s.sessions.filter((x) => t(x.expires_at) >= t(now));
+      s.adminSessions = s.adminSessions.filter((x) => t(x.expires_at) >= t(now));
+    },
+    async getAdminByEmail(email) {
+      const a = s.admins.find((x) => x.email === email);
+      return a ? clone(a) : null;
+    },
+    async getAdminById(aid) {
+      const a = s.admins.find((x) => x.id === aid);
+      return a ? clone(a) : null;
+    },
+    async listAdmins() {
+      const order = { owner: 0, admin: 1, content: 2 } as const;
+      return clone([...s.admins].sort((a, b) => Number(b.active) - Number(a.active) || order[a.role] - order[b.role] || a.email.localeCompare(b.email)));
+    },
+    async createAdmin(a) {
+      if (s.admins.some((x) => x.email === a.email)) throw Object.assign(new Error("Duplicate entry"), { code: "ER_DUP_ENTRY" });
+      const row: AdminRow = { id: id(), email: a.email, first_name: a.first_name, last_name: a.last_name, role: a.role, active: true, last_login_at: null, created_by: a.created_by, created_at: nowIso() };
+      s.admins.push(row);
+      return clone(row);
+    },
+    async updateAdmin(aid, patch) {
+      const a = s.admins.find((x) => x.id === aid);
+      if (a) Object.assign(a, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
+    },
+    async countAdminOtpsSince(aid, since) {
+      return s.adminOtps.filter((o) => o.user_id === aid && t(o.created_at) >= t(since)).length;
+    },
+    async createAdminOtp(o) {
+      const row: OtpRow = { id: id(), user_id: o.admin_id, code_hash: o.code_hash, attempts: 0, expires_at: o.expires_at, consumed_at: null, created_at: nowIso() };
+      s.adminOtps.push(row);
+      return row.id;
+    },
+    async getActiveAdminOtp(aid, now) {
+      const list = s.adminOtps.filter((o) => o.user_id === aid && !o.consumed_at && t(o.expires_at) > t(now)).sort((a, b) => b.id - a.id);
+      return list[0] ? clone(list[0]) : null;
+    },
+    async bumpAdminOtpAttempts(oid) {
+      const o = s.adminOtps.find((x) => x.id === oid);
+      if (o) o.attempts++;
+    },
+    async consumeAdminOtp(oid) {
+      const o = s.adminOtps.find((x) => x.id === oid);
+      if (o) o.consumed_at = nowIso();
+    },
+    async createAdminSession(x) {
+      s.adminSessions.push({ admin_id: x.admin_id, token_hash: x.token_hash, expires_at: x.expires_at });
+    },
+    async getSessionAdmin(hash, now) {
+      const sess = s.adminSessions.find((x) => x.token_hash === hash && t(x.expires_at) > t(now));
+      const a = sess ? s.admins.find((x) => x.id === sess.admin_id && x.active) : null;
+      return a ? clone(a) : null;
+    },
+    async deleteAdminSession(hash) {
+      s.adminSessions = s.adminSessions.filter((x) => x.token_hash !== hash);
+    },
+    async deleteAdminSessionsFor(aid) {
+      s.adminSessions = s.adminSessions.filter((x) => x.admin_id !== aid);
     },
     async getSettings() {
       return { ...s.settings };

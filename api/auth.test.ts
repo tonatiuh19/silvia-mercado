@@ -1,14 +1,13 @@
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __testGetEmailDryRuns } from "./index";
-import { json, lastEmailTo, setupTestApp, signIn } from "./testHelpers";
+import { json, lastEmailTo, setupTestApp, signIn, seedAdmin } from "./testHelpers";
 
 let ctx: ReturnType<typeof setupTestApp>;
 beforeEach(() => {
   ctx = setupTestApp();
 });
 afterEach(() => {
-  delete process.env.ADMIN_EMAILS;
 });
 
 describe("passwordless OTP auth", () => {
@@ -70,14 +69,19 @@ describe("passwordless OTP auth", () => {
     expect(__testGetEmailDryRuns()).toHaveLength(0);
   });
 
-  it("admin sign-in only for ADMIN_EMAILS, without revealing who is staff", async () => {
-    process.env.ADMIN_EMAILS = "silvia@example.com";
-    const stranger = await json(request(ctx.app), "post", "/api/auth/otp/request", { email: "intruso@example.com", actor: "admin" });
-    expect(stranger.status).toBe(200);
-    expect(lastEmailTo("intruso@example.com")).toBeUndefined();
+  it("admin sign-in only for active staff in the admins table, without revealing who is staff", async () => {
+    for (const email of ["intruso@example.com", "ex@example.com"]) {
+      if (email === "ex@example.com") await seedAdmin(email, "admin", { active: false });
+      const r = await json(request(ctx.app), "post", "/api/auth/otp/request", { email, actor: "admin" });
+      expect(r.status).toBe(200);
+      expect(r.body).toEqual({ sent: true });
+      expect(lastEmailTo(email)).toBeUndefined();
+      expect((await json(request(ctx.app), "post", "/api/auth/otp/verify", { email, code: "123456", actor: "admin" })).body.error).toBe("validation.otpInvalid");
+    }
+    expect(ctx.repo.state.users).toHaveLength(0); // staff sign-in never creates customer rows
 
     const agent = await signIn(ctx.app, "silvia@example.com", "admin");
-    expect((await agent.get("/api/auth/me?actor=admin")).body.user.role).toBe("admin");
+    expect((await agent.get("/api/auth/me?actor=admin")).body.user).toMatchObject({ email: "silvia@example.com", role: "owner" });
     expect((await agent.get("/api/admin/stats")).status).toBe(200);
   });
 

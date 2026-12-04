@@ -458,7 +458,6 @@ const REQUIRED_PROD_ENV: Array<{ name: string; why: string; fix: string }> = [
   { name: "STRIPE_PUBLISHABLE_KEY", why: "the embedded card form (returned by /api/checkout)", fix: "Stripe → Developers → API keys → publishable key → Vercel Production" },
   { name: "STRIPE_WEBHOOK_SECRET", why: "confirming payments (OXXO, subscriptions) at /api/webhooks/stripe", fix: "npm run stripe:webhook (creates the endpoint and prints its signing secret) → Vercel Production" },
   { name: "CRON_SECRET", why: "booking reminders + nurture emails (Vercel Cron)", fix: "Generate a random string and add CRON_SECRET to Vercel Production" },
-  { name: "ADMIN_EMAILS", why: "who can sign in to /admin", fix: "Comma-separated emails, e.g. Silvia's address" },
   { name: "VITE_PUBLIC_SITE_URL", why: "links in emails, Stripe return URLs, SEO canonicals (build time)", fix: "https://silviamercadofinanzas.com" },
 ];
 
@@ -475,6 +474,23 @@ async function captureCommand(command: string, args: string[]): Promise<string> 
   });
 }
 
+/** Staff live in the admins table: with no active owner, nobody can open /admin or manage the team. */
+async function warnIfNoOwner() {
+  try {
+    const { createPool, createSqlRepo } = await import("../api/index");
+    const pool = createPool();
+    try {
+      const owners = (await createSqlRepo(pool).listAdmins()).filter((a) => a.active && a.role === "owner");
+      if (!owners.length) console.log("⚠️  No active owner in the admins table: nobody can sign in to /admin.\n   Fix: npm run admin:add -- email@domain.com owner");
+      else console.log(`👤 ${owners.length} active owner(s) can sign in to /admin.`);
+    } finally {
+      await pool.end();
+    }
+  } catch (e) {
+    console.log(`⚠️  Could not check the admins table (${e instanceof Error ? e.message : e}).`);
+  }
+}
+
 /** Lists Production env names on Vercel; asks before deploying if a required one is missing. */
 async function checkProductionEnv() {
   console.log("\n🔐 Checking Vercel production env vars...\n");
@@ -486,6 +502,8 @@ async function checkProductionEnv() {
     return;
   }
   const names = new Set(listing.split("\n").map((line) => line.trim().split(/\s+/)[0]).filter((n) => /^[A-Z][A-Z0-9_]*$/.test(n)));
+  await warnIfNoOwner();
+  if (names.has("ADMIN_EMAILS")) console.log("ℹ️  ADMIN_EMAILS is no longer used (staff live in the admins table). You can delete it from Vercel.");
   if (names.has("COMING_SOON")) {
     console.log("🔒 COMING_SOON is set in Production: if it's true, every page shows the \"Próximamente\" teaser.");
     if (!names.has("COMING_SOON_PASSWORD")) console.log("   ⚠️  COMING_SOON_PASSWORD is missing: nobody (not even Silvia) can unlock the preview.");

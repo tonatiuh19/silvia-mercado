@@ -6,6 +6,9 @@
 
 export type Actor = "customer" | "admin";
 export type UserRole = "customer" | "admin";
+/** Staff roles (table `admins`). owner: everything incl. team, prices, settings · admin: operations · content: blog + testimonials. */
+export type AdminRole = "owner" | "admin" | "content";
+export const ADMIN_ROLES: AdminRole[] = ["owner", "admin", "content"];
 
 export interface AuthUser {
   id: number;
@@ -13,7 +16,19 @@ export interface AuthUser {
   first_name: string | null;
   last_name: string | null;
   phone: string | null;
-  role: UserRole;
+  /** "customer" for customer sessions; the staff role for admin sessions. */
+  role: "customer" | AdminRole;
+}
+
+export interface AdminMember {
+  id: number;
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  role: AdminRole;
+  active: boolean;
+  last_login_at: string | null;
+  created_at: string;
 }
 
 export interface OtpRequestBody {

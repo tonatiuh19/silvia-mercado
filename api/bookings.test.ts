@@ -23,7 +23,6 @@ beforeEach(async () => {
 });
 afterEach(() => {
   delete process.env.CRON_SECRET;
-  delete process.env.ADMIN_EMAILS;
 });
 
 describe("self-service booking management", () => {
@@ -101,7 +100,6 @@ describe("cron", () => {
 describe("admin bookings + availability", () => {
   it("admin can complete / cancel and edit availability", async () => {
     await paidBooking();
-    process.env.ADMIN_EMAILS = "silvia@example.com";
     const admin = await signIn(ctx.app, "silvia@example.com", "admin");
     const list = await admin.get("/api/admin/bookings");
     expect(list.body.bookings).toHaveLength(1);

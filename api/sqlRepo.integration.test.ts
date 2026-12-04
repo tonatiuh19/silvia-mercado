@@ -255,3 +255,43 @@ describe("coupons (TiDB)", () => {
     expect(await repo.getOrder(oid)).toMatchObject({ coupon_code: "REGALO", discount_cents: 2900, total_cents: 0 });
   });
 });
+
+describe("admins (staff)", () => {
+  it("create / read / list / update, unique email, separate OTPs + sessions, inactive staff have no session", async () => {
+    const a = await repo.createAdmin({ email: email("owner"), first_name: "Sílvia", last_name: null, role: "owner", created_by: null });
+    expect(a).toMatchObject({ email: email("owner"), first_name: "Sílvia", role: "owner", active: true, last_login_at: null, created_by: null });
+    const b = await repo.createAdmin({ email: email("editor"), first_name: null, last_name: null, role: "content", created_by: a.id });
+    expect(b.created_by).toBe(a.id);
+    await expect(repo.createAdmin({ email: email("owner"), first_name: null, last_name: null, role: "admin", created_by: null })).rejects.toThrow();
+    expect((await repo.getAdminByEmail(email("owner")))!.id).toBe(a.id);
+    expect((await repo.getAdminById(b.id))!.role).toBe("content");
+    const mine = (await repo.listAdmins()).filter((x) => x.email.startsWith(run)).map((x) => x.role);
+    expect(mine).toEqual(["owner", "content"]);
+
+    await repo.updateAdmin(b.id, { role: "admin", first_name: "Lu", last_login_at: now() });
+    expect(await repo.getAdminById(b.id)).toMatchObject({ role: "admin", first_name: "Lu" });
+    expect((await repo.getAdminById(b.id))!.last_login_at).toBeTruthy();
+
+    const exp = new Date(Date.now() + 600_000).toISOString();
+    const otp = await repo.createAdminOtp({ admin_id: b.id, code_hash: sha256("x"), expires_at: exp, ip: "1.2.3.4" });
+    expect(await repo.countAdminOtpsSince(b.id, new Date(Date.now() - 60_000).toISOString())).toBe(1);
+    await repo.bumpAdminOtpAttempts(otp);
+    expect((await repo.getActiveAdminOtp(b.id, now()))!.attempts).toBe(1);
+    await repo.consumeAdminOtp(otp);
+    expect(await repo.getActiveAdminOtp(b.id, now())).toBeNull();
+
+    const token = sha256(`${run}tok`);
+    await repo.createAdminSession({ admin_id: b.id, token_hash: token, expires_at: exp, ip: null, ua: "vitest" });
+    expect((await repo.getSessionAdmin(token, now()))!.id).toBe(b.id);
+    expect(await repo.getSessionAdmin(token, new Date(Date.now() + 3_600_000).toISOString())).toBeNull(); // expired
+    await repo.updateAdmin(b.id, { active: false });
+    expect(await repo.getSessionAdmin(token, now())).toBeNull(); // deactivated
+    await repo.updateAdmin(b.id, { active: true });
+    await repo.deleteAdminSessionsFor(b.id);
+    expect(await repo.getSessionAdmin(token, now())).toBeNull();
+    const t2 = sha256(`${run}tok2`);
+    await repo.createAdminSession({ admin_id: a.id, token_hash: t2, expires_at: exp, ip: null, ua: null });
+    await repo.deleteAdminSession(t2);
+    expect(await repo.getSessionAdmin(t2, now())).toBeNull();
+  });
+});

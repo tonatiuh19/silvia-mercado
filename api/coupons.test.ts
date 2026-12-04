@@ -112,11 +112,9 @@ const shipping = { street: "Reforma", ext_number: "1", neighborhood: "Centro", c
 beforeEach(async () => {
   ctx = setupTestApp();
   await ctx.repo.setSettings({ asset_pdf_url: "https://files.example.com/libro.pdf", admin_notify_email: "silvia@example.com" });
-  process.env.ADMIN_EMAILS = "silvia@example.com";
   admin = await signIn(ctx.app, "silvia@example.com", "admin");
 });
 afterEach(() => {
-  delete process.env.ADMIN_EMAILS;
   delete process.env.CRON_SECRET;
 });
 

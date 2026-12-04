@@ -2,6 +2,54 @@
 -- Never edit for schema changes: add database/migrations/YYYYMMDD_HHMMSS_description.sql, apply it (npm run db:migrate), then run npm run db:schema.
 -- Money in centavos MXN · times in UTC · generated 2026-12-04 from TiDB (SHOW CREATE TABLE).
 
+CREATE TABLE `admin_otp_codes` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `admin_id` bigint unsigned NOT NULL,
+  `code_hash` char(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `attempts` tinyint unsigned NOT NULL DEFAULT '0',
+  `expires_at` datetime NOT NULL,
+  `consumed_at` datetime DEFAULT NULL,
+  `ip_address` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) CLUSTERED ,
+  KEY `idx_admin_otp_admin_created` (`admin_id`,`created_at`),
+  CONSTRAINT `fk_admin_otp_admin` FOREIGN KEY (`admin_id`) REFERENCES `admins` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+CREATE TABLE `admin_sessions` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `admin_id` bigint unsigned NOT NULL,
+  `token_hash` char(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `expires_at` datetime NOT NULL,
+  `ip_address` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `user_agent` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) CLUSTERED ,
+  UNIQUE KEY `uq_admin_sessions_token` (`token_hash`),
+  KEY `idx_admin_sessions_admin` (`admin_id`),
+  KEY `idx_admin_sessions_expires` (`expires_at`),
+  CONSTRAINT `fk_admin_sessions_admin` FOREIGN KEY (`admin_id`) REFERENCES `admins` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+CREATE TABLE `admins` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `email` varchar(191) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `first_name` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `last_name` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `role` enum('owner','admin','content') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'admin',
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  `last_login_at` datetime DEFAULT NULL,
+  `created_by` bigint unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) CLUSTERED ,
+  UNIQUE KEY `uq_admins_email` (`email`),
+  KEY `idx_admins_role_active` (`role`,`active`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
 CREATE TABLE `availability_blocks` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `starts_at` datetime NOT NULL,

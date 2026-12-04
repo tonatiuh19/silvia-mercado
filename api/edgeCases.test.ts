@@ -5,7 +5,7 @@
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __test, __testFailNextEmails, __testGetEmailDryRuns, __testSetRepo, createServer, paymentInfoFromIntent, sha256 } from "./index";
-import { confirmUrl, futureWeekdaySlot, json, lastEmailTo, lastPaymentRef, setupTestApp, signIn } from "./testHelpers";
+import { confirmUrl, futureWeekdaySlot, json, lastEmailTo, lastPaymentRef, setupTestApp, signIn, seedAdmin } from "./testHelpers";
 
 let ctx: ReturnType<typeof setupTestApp>;
 const contact = { first_name: "Ana", last_name: "López", phone: "5512345678" };
@@ -17,7 +17,6 @@ beforeEach(async () => {
   await ctx.repo.setSettings({ asset_pdf_url: "https://files.example.com/libro.pdf", admin_notify_email: "silvia@example.com", meeting_url: "https://meet.example.com/x" });
 });
 afterEach(() => {
-  delete process.env.ADMIN_EMAILS;
   delete process.env.CRON_SECRET;
   __testFailNextEmails(0);
 });
@@ -312,15 +311,15 @@ describe("auth edge cases", () => {
     expect(ctx.repo.state.otps[0].consumed_at).toBeTruthy();
   });
 
-  it("an existing customer listed in ADMIN_EMAILS is promoted on admin sign-in", async () => {
-    await signIn(ctx.app, "silvia@example.com");
-    process.env.ADMIN_EMAILS = "Silvia@Example.com";
+  it("the same email can be a customer and staff: two separate identities", async () => {
+    const customer = await signIn(ctx.app, "silvia@example.com");
     const admin = await signIn(ctx.app, "silvia@example.com", "admin");
-    expect((await admin.get("/api/auth/me?actor=admin")).body.user.role).toBe("admin");
+    expect((await admin.get("/api/auth/me?actor=admin")).body.user.role).toBe("owner");
+    expect((await customer.get("/api/auth/me")).body.user.role).toBe("customer");
+    expect((await customer.get("/api/admin/stats")).status).toBe(401);
   });
 
   it("customer and admin sessions are independent cookies", async () => {
-    process.env.ADMIN_EMAILS = "silvia@example.com";
     const admin = await signIn(ctx.app, "silvia@example.com", "admin");
     expect((await admin.get("/api/auth/me")).status).toBe(401);
     await json(admin, "post", "/api/auth/logout", { actor: "customer" });
@@ -335,10 +334,9 @@ describe("auth edge cases", () => {
     expect((await request(ctx.app).get("/api/auth/me").set("Cookie", "sm_customer_sid=%E0%A4%A")).status).toBe(401);
   });
 
-  it("a demoted admin loses admin access immediately", async () => {
-    process.env.ADMIN_EMAILS = "silvia@example.com";
+  it("a deactivated staff member loses access immediately", async () => {
     const admin = await signIn(ctx.app, "silvia@example.com", "admin");
-    ctx.repo.state.users[0].role = "customer";
+    ctx.repo.state.admins[0].active = false;
     expect((await admin.get("/api/admin/stats")).status).toBe(401);
   });
 
@@ -483,7 +481,6 @@ describe("availability edge cases", () => {
 describe("admin: every not-found and validation branch", () => {
   let admin: Awaited<ReturnType<typeof signIn>>;
   beforeEach(async () => {
-    process.env.ADMIN_EMAILS = "silvia@example.com";
     admin = await signIn(ctx.app, "silvia@example.com", "admin");
   });
 
@@ -539,10 +536,15 @@ describe("admin: every not-found and validation branch", () => {
     expect((await json(admin, "put", "/api/admin/settings", { whatsapp_number: "" })).body.settings.whatsapp_number).toBe("");
   });
 
-  it("notifications go to every admin_notify_email address, else ADMIN_EMAILS", async () => {
+  it("notifications go to every admin_notify_email address, else the active owners", async () => {
+    await seedAdmin("silvia@example.com", "owner");
+    await seedAdmin("editor@example.com", "content");
+    await seedAdmin("old@example.com", "owner", { active: false });
     await ctx.repo.setSettings({ admin_notify_email: "" });
     await json(request(ctx.app), "post", "/api/contact", { name: "Ana", email: "ana@example.com", topic: "otro", message: "Una pregunta larga" });
     expect(lastEmailTo("silvia@example.com", "admin_notice")).toBeTruthy();
+    expect(lastEmailTo("editor@example.com", "admin_notice")).toBeUndefined();
+    expect(lastEmailTo("old@example.com", "admin_notice")).toBeUndefined();
     await ctx.repo.setSettings({ admin_notify_email: "a@example.com,b@example.com" });
     await json(request(ctx.app), "post", "/api/contact", { name: "Ana", email: "ana@example.com", topic: "otro", message: "Otra pregunta larga" });
     expect(lastEmailTo("a@example.com", "admin_notice")).toBeTruthy();

@@ -9,7 +9,6 @@ beforeEach(async () => {
   await ctx.repo.setSettings({ free_chapter_url: "https://files.example.com/capitulo-1.pdf", admin_notify_email: "silvia@example.com" });
 });
 afterEach(() => {
-  delete process.env.ADMIN_EMAILS;
 });
 
 describe("free chapter funnel (double opt-in)", () => {

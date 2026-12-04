@@ -79,9 +79,9 @@ export const order = (over: Partial<Order> = {}): Order => ({
 
 export const SETTINGS: AdminSettings = { meeting_url: "", admin_notify_email: "", whatsapp_number: "", contact_email: "", social_instagram: "", social_facebook: "", social_linkedin: "", social_youtube: "", social_tiktok: "", free_chapter_url: "", asset_pdf_url: "", asset_epub_url: "", asset_mobi_url: "", booking_min_notice_hours: "24", booking_max_days_ahead: "60" };
 
-export const adminSignedIn = () => ({
+export const adminSignedIn = (role: "owner" | "admin" | "content" = "owner") => ({
   auth: {
     customer: { user: null, bootstrapped: true, loadingMe: false, pendingEmail: null, requesting: false, verifying: false, error: null },
-    admin: { user: { id: 1, email: "silvia@example.com", first_name: "Silvia", last_name: "Mercado", phone: null, role: "admin" as const }, bootstrapped: true, loadingMe: false, pendingEmail: null, requesting: false, verifying: false, error: null },
+    admin: { user: { id: 1, email: "silvia@example.com", first_name: "Silvia", last_name: "Mercado", phone: null, role }, bootstrapped: true, loadingMe: false, pendingEmail: null, requesting: false, verifying: false, error: null },
   },
 });
