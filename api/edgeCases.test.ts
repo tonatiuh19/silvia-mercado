@@ -416,7 +416,7 @@ describe("booking management edge cases", () => {
     const ref = lastPaymentRef(ctx.repo);
     ctx.payments.pay(ref);
     await agent.get(confirmUrl(ctx.repo, ref));
-    return /\/reserva\/([A-Za-z0-9_-]+)/.exec(lastEmailTo("ana@example.com", "order_confirmation")!.html)![1];
+    return /\/reserva\/([A-Za-z0-9_.-]+)/.exec(lastEmailTo("ana@example.com", "order_confirmation")!.html)![1];
   }
   it("reschedule: garbage date, unavailable slot, onto another client's slot", async () => {
     const token = await confirmed();
@@ -432,17 +432,34 @@ describe("booking management edge cases", () => {
     await json(request(ctx.app), "post", `/api/bookings/manage/${token}/cancel`, {});
     expect((await json(request(ctx.app), "post", `/api/bookings/manage/${token}/reschedule`, { starts_at: futureWeekdaySlot(6) })).body.error).toBe("errors.tooLateToChange");
   });
-  it("the manage link from an older email stops working when a newer one is sent (reminder)", async () => {
+  it("the manage link is stable: confirmation, reminder and account page all give the same, still-valid link", async () => {
     const token = await confirmed();
+    expect(token).toMatch(/^\d+\.[A-Za-z0-9_-]{32}$/);
     const b = ctx.repo.state.bookings[0];
     b.starts_at = new Date(Date.now() + 24 * 3600_000).toISOString();
     const { runBookingReminders } = await import("./index");
     await runBookingReminders(new Date());
-    expect((await request(ctx.app).get(`/api/bookings/manage/${token}`)).status).toBe(404);
-    const fresh = /\/reserva\/([A-Za-z0-9_-]+)/.exec(lastEmailTo("ana@example.com", "booking_reminder")!.html)![1];
-    expect((await request(ctx.app).get(`/api/bookings/manage/${fresh}`)).status).toBe(200);
-    expect(b.manage_token_hash).toBe(sha256(fresh));
+    const fromReminder = /\/reserva\/([A-Za-z0-9_.-]+)/.exec(lastEmailTo("ana@example.com", "booking_reminder")!.html)![1];
+    expect(fromReminder).toBe(token);
+    expect((await request(ctx.app).get(`/api/bookings/manage/${token}`)).status).toBe(200);
   });
+
+  it("forged, tampered or legacy-unknown manage tokens are 404", async () => {
+    const token = await confirmed();
+    const [id, sig] = token.split(".");
+    const flip = sig.slice(0, -1) + (sig.endsWith("A") ? "B" : "A");
+    for (const bad of [`${id}.${flip}`, `${Number(id) + 1}.${sig}`, `${id}.short`, "nope", `${id}`]) {
+      expect((await request(ctx.app).get(`/api/bookings/manage/${encodeURIComponent(bad)}`)).status, bad).toBe(404);
+    }
+  });
+
+  it("links sent before the stable format (random token, stored hash) keep working", async () => {
+    await confirmed();
+    const legacy = "legacyRandomToken1234567890abcdef";
+    ctx.repo.state.bookings[0].manage_token_hash = sha256(legacy);
+    expect((await request(ctx.app).get(`/api/bookings/manage/${legacy}`)).status).toBe(200);
+  });
+
   it("reminder email outage: retried on the next cron run", async () => {
     await confirmed();
     ctx.repo.state.bookings[0].starts_at = new Date(Date.now() + 24 * 3600_000).toISOString();

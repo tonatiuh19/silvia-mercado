@@ -13,7 +13,7 @@ async function paidBooking(slot = futureWeekdaySlot()) {
   const payRef = lastPaymentRef(ctx.repo);
   ctx.payments.pay(payRef);
   await agent.get(confirmUrl(ctx.repo, payRef!));
-  const token = /\/reserva\/([A-Za-z0-9_-]+)/.exec(lastEmailTo("ana@example.com", "order_confirmation")!.html)![1];
+  const token = /\/reserva\/([A-Za-z0-9_.-]+)/.exec(lastEmailTo("ana@example.com", "order_confirmation")!.html)![1];
   return { agent, token, slot };
 }
 
@@ -26,6 +26,15 @@ afterEach(() => {
 });
 
 describe("self-service booking management", () => {
+  it("the account page shows the same manage link as the email, every time (opening it never breaks the email link)", async () => {
+    const { agent, token } = await paidBooking();
+    const first = (await agent.get("/api/me/bookings")).body.bookings[0].manage_url;
+    const second = (await agent.get("/api/me/bookings")).body.bookings[0].manage_url;
+    expect(first).toBe(`/reserva/${token}`);
+    expect(second).toBe(first);
+    expect((await request(ctx.app).get(`/api/bookings/manage/${token}`)).status).toBe(200);
+  });
+
   it("shows the booking and lets the client reschedule", async () => {
     const { token, slot } = await paidBooking();
     const view = await request(ctx.app).get(`/api/bookings/manage/${token}`);

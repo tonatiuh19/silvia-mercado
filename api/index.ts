@@ -2291,11 +2291,26 @@ async function issueDownloadLinks(orderId: number): Promise<Array<{ format: Down
   return out;
 }
 
-/** New manage link for a booking (only the hash is stored, so each email mints a fresh one). */
+/**
+ * Stable manage link for a booking: `<id>.<signature>` (HMAC with the server secret). The same link is
+ * valid in every email and on the account page; it used to be re-minted (and the old ones killed) each
+ * time a link was shown. Can't be guessed or forged; links sent before this format still work (hash lookup).
+ */
+export function manageToken(bookingId: number): string {
+  return `${bookingId}.${crypto.createHmac("sha256", pepper()).update(`booking-manage:${bookingId}`).digest("base64url").slice(0, 32)}`;
+}
+
+/** Booking id from a signed manage token, or null if it isn't one / the signature is wrong. */
+export function bookingIdFromManageToken(token: string): number | null {
+  const m = /^(\d{1,12})\.([A-Za-z0-9_-]{32})$/.exec(token);
+  if (!m) return null;
+  const expected = Buffer.from(manageToken(Number(m[1])).split(".")[1]);
+  const given = Buffer.from(m[2]);
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given) ? Number(m[1]) : null;
+}
+
 async function freshManageUrl(bookingId: number): Promise<string> {
-  const token = randomToken(24);
-  await repo().updateBooking(bookingId, { manage_token_hash: sha256(token) });
-  return `${APP_URL}/reserva/${token}`;
+  return `${APP_URL}/reserva/${manageToken(bookingId)}`;
 }
 
 function bookingIcs(b: BookingRow, meetingUrl: string | null, method: "REQUEST" | "CANCEL" = "REQUEST"): EmailAttachment {
@@ -3550,7 +3565,8 @@ function buildApp(): Express {
 
   // ── Booking self-service (link in emails) ──
   const manageLookup = async (token: string) => {
-    const b = await repo().getBookingByManageHash(sha256(token));
+    const id = bookingIdFromManageToken(token);
+    const b = id ? await repo().getBooking(id) : await repo().getBookingByManageHash(sha256(token));
     if (!b) throw new HttpError(404, "errors.bookingNotFound");
     return b;
   };
@@ -3602,11 +3618,9 @@ function buildApp(): Express {
       const r = repo();
       const ok = await r.rescheduleBookingIfFree(b.id, startsAt.toISOString(), new Date(startsAt.getTime() + duration * 60000).toISOString(), now.toISOString());
       if (!ok) throw new HttpError(409, "errors.slotTaken");
-      // The token stays valid for the client who is on the page.
-      await r.updateBooking(b.id, { manage_token_hash: sha256(token) });
       const fresh = (await r.getBooking(b.id))!;
       const meetingUrl = fresh.meeting_url || s.meeting_url || null;
-      const t = tplBookingChange({ kind: "rescheduled", booking: toBookingDto(fresh), manageUrl: `${APP_URL}/reserva/${token}`, meetingUrl });
+      const t = tplBookingChange({ kind: "rescheduled", booking: toBookingDto(fresh), manageUrl: await freshManageUrl(b.id), meetingUrl });
       await deliverEmail(r, { to: fresh.customer_email, subject: t.subject, html: t.html, template: "booking_rescheduled", attachments: [bookingIcs(fresh, meetingUrl)] });
       await notifyAdmins("Sesión reprogramada", [
         ["Cliente", `${fresh.customer_name} · ${fresh.customer_email}`],
