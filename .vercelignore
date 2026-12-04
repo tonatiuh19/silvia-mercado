@@ -1,0 +1,8 @@
+# Never deploy tests / fixtures as serverless functions (Vercel turns every api/*.ts into one).
+api/**/*.test.ts
+api/testHelpers.ts
+api/testMemoryRepo.ts
+api/testDbCleanup.ts
+api/testGlobalSetup.ts
+coverage
+mobile-audit

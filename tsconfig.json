@@ -26,6 +26,6 @@
       "@shared/*": ["./shared/*"]
     }
   },
-  "include": ["middleware.ts", "client/**/*", "api/**/*", "shared/**/*", "scripts/**/*.ts", "vite.config.ts", "vitest.config.ts"],
+  "include": ["client/**/*", "api/**/*", "shared/**/*", "scripts/**/*.ts", "vite.config.ts", "vitest.config.ts"],
   "exclude": ["node_modules", "dist"]
 }

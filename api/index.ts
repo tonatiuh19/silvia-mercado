@@ -2762,6 +2762,36 @@ function comingSoonGuard(req: Request, res: Response, next: NextFunction) {
   sendComingSoonPage(res);
 }
 
+
+// ── Prerendered HTML served by the function (dist/**/*.html bundled via vercel.json includeFiles) ──
+const PRIVATE_PAGE = /^\/(cuenta|admin|entrar|gracias|reserva|confirmacion)(\/.*)?$|^\/libro\/comprar$/;
+const PAGE_CACHE = "public, max-age=0, s-maxage=600, stale-while-revalidate=86400";
+
+export function pageFileFor(pathname: string): { name: string; status: number; cache: string; noindex: boolean } {
+  const p = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if (p === "/") return { name: "index.html", status: 200, cache: PAGE_CACHE, noindex: false };
+  if (PRIVATE_PAGE.test(p)) return { name: "app.html", status: 200, cache: "no-cache, no-store, must-revalidate", noindex: true };
+  if (SEO_SITEMAP.some(([path]) => path === p && path !== "/blog")) return { name: `${p.slice(1)}/index.html`, status: 200, cache: PAGE_CACHE, noindex: false };
+  return { name: "404.html", status: 404, cache: "public, max-age=0, s-maxage=600", noindex: true };
+}
+
+const distHtmlCache = new Map<string, string>();
+export function __testSetDistHtml(name: string, html: string | null): void {
+  if (html === null) distHtmlCache.delete(name);
+  else distHtmlCache.set(name, html);
+}
+function readDistHtml(name: string): string | null {
+  const hit = distHtmlCache.get(name);
+  if (hit) return hit;
+  try {
+    const html = fs.readFileSync(path.join(process.cwd(), "dist", name), "utf8");
+    distHtmlCache.set(name, html);
+    return html;
+  } catch {
+    return null;
+  }
+}
+
 // ─── 6. Express app ──────────────────────────────────────────────────────────
 
 type AuthedRequest = Request & { user?: UserRow; admin?: AdminRow; actor?: Actor };
@@ -4181,6 +4211,18 @@ function buildApp(): Express {
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "errors.notFound" });
   });
+
+  // ── HTML pages (vercel.json sends every page here). One gate for the "Próximamente" lock that doesn't
+  //    depend on edge middleware: comingSoonGuard above already answered locked visitors with the teaser. ──
+  app.get(/^\/(?!api\/).*/, (req, res) => {
+    const file = pageFileFor(req.path);
+    const html = readDistHtml(file.name);
+    if (!html) return res.status(404).type("text/plain").send("Not found");
+    // While the lock is on, only previewers get here: never let the CDN cache (and leak) the real page.
+    const cache = comingSoonOn() ? "private, no-store" : file.cache;
+    res.status(file.status).set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": cache, ...(file.noindex ? { "X-Robots-Tag": "noindex, nofollow" } : {}) }).send(html);
+  });
+
 
   // Friendly errors: HttpError keys pass through; everything else is a generic 500 (logged).
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

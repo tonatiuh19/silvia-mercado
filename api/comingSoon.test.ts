@@ -1,9 +1,8 @@
 import { randomUUID } from "crypto";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import middleware from "../middleware";
 import * as shared from "../shared/comingSoon";
-import { __testSetComingSoonPage, isComingSoonAllowed, runNurture, signPreviewToken, verifyPreviewToken } from "./index";
+import { __testSetComingSoonPage, __testSetDistHtml, isComingSoonAllowed, runNurture, signPreviewToken, verifyPreviewToken } from "./index";
 import { json, lastEmailTo, setupTestApp } from "./testHelpers";
 
 const TEASER = "<!doctype html><html><head><meta name=\"sm-coming-soon\" content=\"1\" /></head><body><h1>Próximamente</h1></body></html>";
@@ -26,6 +25,49 @@ beforeEach(() => {
 afterEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
   __testSetComingSoonPage(null);
+});
+
+const PAGE = "<!doctype html><html><head><title>Libro</title></head><body><h1>Finanzas Felices</h1></body></html>";
+
+describe("pages (served by the function: no edge middleware needed)", () => {
+  beforeEach(() => {
+    __testSetDistHtml("libro/index.html", PAGE);
+    __testSetDistHtml("index.html", PAGE);
+    __testSetDistHtml("app.html", "<html>app</html>");
+  });
+  afterEach(() => {
+    for (const n of ["libro/index.html", "index.html", "app.html"]) __testSetDistHtml(n, null);
+  });
+
+  it("locked: every page is the teaser (503, noindex, never cached); the real HTML never leaks", async () => {
+    lock();
+    for (const path of ["/", "/libro", "/admin", "/cuenta/pedidos", "/no-existe", "/libro/comprar"]) {
+      const r = await request(ctx.app).get(path);
+      expect(r.status, path).toBe(503);
+      expect(r.text).toContain("Próximamente");
+      expect(r.text).not.toContain("Finanzas Felices</h1>");
+      expect(r.headers["cache-control"]).toBe("no-store");
+    }
+  });
+
+  it("locked + preview cookie: real page, but private (the CDN must not cache it for everyone)", async () => {
+    lock();
+    const r = await request(ctx.app).get("/libro").set("Cookie", `sm_preview=${signPreviewToken()}`);
+    expect(r.status).toBe(200);
+    expect(r.text).toContain("Finanzas Felices</h1>");
+    expect(r.headers["cache-control"]).toBe("private, no-store");
+  });
+
+  it("unlocked: public pages cached at the edge, private ones noindex + no-store", async () => {
+    const pub = await request(ctx.app).get("/libro");
+    expect(pub.status).toBe(200);
+    expect(pub.headers["cache-control"]).toContain("s-maxage=600");
+    expect(pub.headers["x-robots-tag"]).toBeUndefined();
+    const priv = await request(ctx.app).get("/cuenta/pedidos");
+    expect(priv.text).toBe("<html>app</html>");
+    expect(priv.headers["x-robots-tag"]).toContain("noindex");
+    expect(priv.headers["cache-control"]).toContain("no-store");
+  });
 });
 
 describe("flag", () => {
@@ -159,7 +201,7 @@ describe("while locked", () => {
   });
 });
 
-describe("edge middleware ↔ API stay in lockstep", () => {
+describe("dev-server gate (shared/comingSoon.ts) ↔ API stay in lockstep", () => {
   const env = () => process.env as Record<string, string | undefined>;
   beforeEach(() => lock());
 
@@ -180,21 +222,6 @@ describe("edge middleware ↔ API stay in lockstep", () => {
 
   it("the allowlist never opens real content", () => {
     for (const p of ["/", "/libro", "/admin", "/blog", "/sitemap.xml", "/api/public/site", "/api/leads", "/api/leads/export", "/api/admin/leads", "/index.html", "/app.html", "/libro/index.html"]) expect(shared.isComingSoonAllowed(p), p).toBe(false);
-  });
-
-  it("middleware: pass / teaser rewrite / 503 JSON", async () => {
-    const req = (path: string, cookie?: string) => new Request(`https://silviamercadofinanzas.com${path}`, { headers: cookie ? { cookie } : {} });
-    const page = await middleware(req("/libro?utm=ig"));
-    expect(page!.headers.get("x-middleware-rewrite")).toBe("https://silviamercadofinanzas.com/api/coming-soon/page");
-    const apiRes = await middleware(req("/api/public/site"));
-    expect(apiRes!.status).toBe(503);
-    expect(await apiRes!.json()).toEqual({ error: "errors.comingSoon" });
-    expect(await middleware(req("/images/og-libro.jpg"))).toBeUndefined();
-    const token = (await shared.signPreviewToken(env()))!;
-    expect(await middleware(req("/libro", `a=1; sm_preview=${token}`))).toBeUndefined();
-    expect(await middleware(req("/libro", "sm_preview=%E0%A4%A"))).toBeDefined(); // malformed cookie → still locked
-    delete process.env.COMING_SOON;
-    expect(await middleware(req("/libro"))).toBeUndefined();
   });
 
   it("decision helper", async () => {

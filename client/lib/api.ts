@@ -6,10 +6,23 @@ export const api = axios.create({
   withCredentials: true,
 });
 
-// The site was locked (COMING_SOON) or a preview cookie expired mid-visit: reload so the teaser shows.
+const RELOAD_KEY = "sm_cs_reload";
+/** At most one reload per minute: if the page itself isn't locked (misconfigured edge), never loop. */
+function reloadOnce(): void {
+  try {
+    const last = Number(sessionStorage.getItem(RELOAD_KEY) || 0);
+    if (Date.now() - last < 60_000) return;
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  } catch {
+    return; // no storage → no way to know if we already reloaded: don't risk a loop
+  }
+  window.location.reload();
+}
+
+// The site was locked (COMING_SOON) or a preview cookie expired mid-visit: reload once so the teaser shows.
 api.interceptors.response.use(undefined, (error) => {
   if (axios.isAxiosError(error) && error.response?.status === 503 && (error.response.data as { error?: string } | undefined)?.error === "errors.comingSoon" && typeof window !== "undefined") {
-    window.location.reload();
+    reloadOnce();
   }
   return Promise.reject(error);
 });

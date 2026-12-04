@@ -5,7 +5,7 @@ import { renderMarkdown } from "@/lib/markdown";
 import { blogPostMeta } from "@/components/PageMeta";
 import { render as ssr } from "@/entry-server";
 import { SITE as SITE_FIXTURE } from "@/test/mockApi";
-import { BLOG_CATEGORY_LABELS, SEO_SITEMAP, blogPostJsonLd, renderMarkdownServer, seoHeadHtml } from "../../api/index";
+import { BLOG_CATEGORY_LABELS, SEO_SITEMAP, pageFileFor, blogPostJsonLd, renderMarkdownServer, seoHeadHtml } from "../../api/index";
 import { PRIVATE_PREFIXES, SEO_PAGES, SITE_URL, headHtml, headTagsFor, jsonLdFor, safeJson, seoFor, type SeoData } from "./pages";
 
 const data: SeoData = { products: SITE_FIXTURE.products, settings: { ...SITE_FIXTURE.settings, social_instagram: "https://instagram.com/silvia", whatsapp_number: "5215512345678" }, testimonials: [] };
@@ -180,18 +180,16 @@ describe("vercel.json routing", () => {
   /** First non-"continue" route that matches, like Vercel does. */
   const route = (path: string) => routes.find((r) => !r.continue && !r.has && new RegExp(`^${r.src}$`).test(path));
 
-  it("every prerendered page is served as its static file", () => {
+  it("every page goes to the function (one place for the lock + caching), which maps it to its prerendered file", () => {
+    for (const p of [...SEO_PAGES.map((x) => x.path), "/cuenta", "/admin/blog/3", "/libro/comprar", "/no-existe"]) expect(route(p)!.dest, p).toBe("/api/index.ts");
     for (const p of SEO_PAGES) {
-      const r = route(p.path)!;
-      if (p.path === "/blog") expect(r.dest).toBe("/api/index.ts");
-      else expect(r.dest!.replace("$1", p.path.slice(1))).toBe(p.path === "/" ? "/index.html" : `${p.path}/index.html`);
-      expect(r.status).toBeUndefined();
+      if (p.path === "/blog") continue; // server-rendered by its own route
+      expect(pageFileFor(p.path)).toMatchObject({ name: p.path === "/" ? "index.html" : `${p.path.slice(1)}/index.html`, status: 200, noindex: false });
     }
   });
   it.each(["/cuenta", "/cuenta/pedidos", "/admin", "/admin/blog/3", "/entrar", "/libro/comprar", "/gracias/compra", "/reserva/abc", "/confirmacion"])("%s → app shell with noindex", (path) => {
-    const r = route(path)!;
-    expect(r.dest).toBe("/app.html");
-    expect(r.headers?.["X-Robots-Tag"]).toContain("noindex");
+    expect(pageFileFor(path)).toMatchObject({ name: "app.html", noindex: true });
+    expect(pageFileFor(path).cache).toContain("no-store");
   });
   it("blog posts and the sitemap go to the API", () => {
     expect(route("/blog/ahorro-101")!.dest).toBe("/api/index.ts");
@@ -204,14 +202,13 @@ describe("vercel.json routing", () => {
     expect(route("/libro/")).toMatchObject({ status: 308, headers: { Location: "/$1" } });
   });
   it("unknown paths are a real 404, not a soft 200", () => {
-    expect(route("/no-existe")).toMatchObject({ dest: "/404.html", status: 404 });
-    expect(route("/libro/otra-cosa")).toMatchObject({ dest: "/404.html", status: 404 });
+    for (const p of ["/no-existe", "/libro/otra-cosa", "/../etc/passwd", "/cuentas"]) expect(pageFileFor(p), p).toMatchObject({ name: "404.html", status: 404, noindex: true });
   });
   it("www redirects to the canonical apex; HSTS everywhere", () => {
     expect(routes[0]).toMatchObject({ has: [{ type: "host", value: "www.silviamercadofinanzas.com" }], status: 308 });
     expect(routes.find((r) => r.continue && r.src === "/(.*)")!.headers!["Strict-Transport-Security"]).toContain("max-age=63072000");
   });
-  it("the API function bundles the blog shell template", () => {
-    expect((vercel as any).functions["api/index.ts"].includeFiles).toBe("dist/{shell,proximamente}.html");
+  it("the API function bundles every prerendered HTML file", () => {
+    expect((vercel as any).functions["api/index.ts"].includeFiles).toBe("dist/**/*.html");
   });
 });

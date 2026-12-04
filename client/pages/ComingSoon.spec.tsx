@@ -142,7 +142,7 @@ describe("PreviewBadge", () => {
 });
 
 describe("api client", () => {
-  it("a 503 errors.comingSoon mid-visit reloads into the teaser; other errors don't", async () => {
+  it("a 503 errors.comingSoon reloads into the teaser once (never in a loop); other errors don't", async () => {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
     const { api } = await import("@/lib/api");
@@ -157,6 +157,10 @@ describe("api client", () => {
     const handler = (api.interceptors.response as any).handlers.find((h: any) => h?.rejected).rejected;
     await expect(handler(fail(500, "errors.server"))).rejects.toBeTruthy();
     expect(reload).not.toHaveBeenCalled();
+    sessionStorage.clear();
+    await expect(handler(fail(503, "errors.comingSoon"))).rejects.toBeTruthy();
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Never a loop: a second 503 within a minute doesn't reload again.
     await expect(handler(fail(503, "errors.comingSoon"))).rejects.toBeTruthy();
     expect(reload).toHaveBeenCalledTimes(1);
     expect(axios.isAxiosError(fail(503, "x"))).toBe(true);
