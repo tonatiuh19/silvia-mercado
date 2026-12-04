@@ -1,0 +1,21 @@
+---
+description: API serverless rules — keep logic inline in api/index.ts
+globs: api/**/*
+alwaysApply: false
+---
+
+# API (Vercel Serverless)
+
+- All routes and helpers needed at runtime live **inline** in `api/index.ts` (one function: `vercel.json` routes `/api/*` and `/sitemap.xml` to it)
+- Shared types: `import type { ... } from "../shared/api"` only
+- Do **not** `import` runtime modules from `../shared/` or sibling files (breaks Vercel)
+- **ALWAYS update `api/swagger.yaml`** in the same change when endpoints, payloads, responses, or behavior change — no exceptions
+- If email templates / public flows change, also update **`DESIGN_SYSTEM.md`**
+- Dev: `npm run dev` → Vite on **8080**, Express API on **8081** (proxied `/api`)
+- Only add endpoints when needed (secrets, DB, server-only logic)
+- Return `{ error: "errors.*" | "validation.*" }` i18n keys with the right status (400/401/404/409/429/503) — never raw driver errors. Every key must exist in `client/locales/es/translation.json` (spec enforced)
+- Data access goes through the `Repo` interface (`createSqlRepo` for TiDB). New queries = new Repo method + the same method in `api/testMemoryRepo.ts`
+- Outside services behind seams: `__testSetRepo`, `__testSetPayments` (Stripe). New service → add a `__testSet<Name>` seam
+- Writes are JSON-only (`csrfGuard`), auth is a passwordless OTP session cookie (`sm_customer_sid` / `sm_admin_sid`, HttpOnly, SameSite=Lax)
+- Payments: Stripe PaymentIntents (books: `allowed_payment_method_types` card + oxxo; consultations: card) and Subscriptions (VIP), confirmed client-side with card Elements. Never change the shared Stripe account's payment-method configuration.
+- Payment fulfillment must stay idempotent: `transitionOrder` decides the single winner between the Stripe webhook and `/api/checkout/confirm`

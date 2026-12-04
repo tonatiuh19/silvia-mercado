@@ -1,0 +1,1308 @@
+{
+  "common": {
+    "loading": "Cargando…",
+    "back": "Atrás",
+    "next": "Continuar",
+    "save": "Guardar",
+    "saved": "Guardado",
+    "cancel": "Cancelar",
+    "close": "Cerrar",
+    "delete": "Eliminar",
+    "edit": "Editar",
+    "new": "Nuevo",
+    "retry": "Reintentar",
+    "optional": "opcional",
+    "menu": "Menú",
+    "more": "Más",
+    "closeMenu": "Cerrar menú",
+    "perMonth": "al mes",
+    "oneTime": "pago único",
+    "minutes": "{{count}} min",
+    "monthly": "Mensual",
+    "popular": "Más popular",
+    "total": "Total",
+    "email": "Correo electrónico",
+    "phone": "Teléfono",
+    "name": "Nombre",
+    "status": "Estado",
+    "date": "Fecha",
+    "actions": "Acciones",
+    "empty": "Todavía no hay nada aquí.",
+    "download": "Descargar",
+    "signOut": "Cerrar sesión",
+    "goHome": "Volver al inicio",
+    "skipToContent": "Saltar al contenido",
+    "confirmDelete": "¿Seguro que quieres eliminarlo? No se puede deshacer.",
+    "yes": "Sí",
+    "no": "No",
+    "view": "Ver",
+    "all": "Todos"
+  },
+  "brand": {
+    "name": "Silvia Mercado",
+    "tagline": "Finanzas Felices",
+    "homeAria": "Silvia Mercado, inicio"
+  },
+  "nav": {
+    "aria": "Principal",
+    "quick": "Navegación rápida",
+    "home": "Inicio",
+    "about": "Sobre mí",
+    "book": "Libro",
+    "services": "Servicios",
+    "booking": "Agendar",
+    "corporate": "Empresas",
+    "blog": "Blog",
+    "contact": "Contacto",
+    "freeChapter": "Capítulo gratis",
+    "account": "Mi cuenta",
+    "cta": "Agendar consulta",
+    "ctaBook": "Obtener mi libro"
+  },
+  "footer": {
+    "tagline": "Te ayudo a manejar tu dinero para ahorrar e invertir sin arriesgar tu patrimonio.",
+    "explore": "Explora",
+    "legal": "Legal",
+    "privacy": "Aviso de privacidad",
+    "terms": "Términos y condiciones",
+    "refunds": "Política de reembolsos",
+    "follow": "Sígueme",
+    "disclaimer": "La información es educativa y no constituye una recomendación de inversión personalizada. Toda inversión implica riesgos; consulta tu perfil de inversionista antes de decidir.",
+    "rights": "© {{year}} Silvia Mercado. Todos los derechos reservados.",
+    "newsletterTitle": "Boletín Finanzas Felices",
+    "newsletterText": "Ideas cortas para ahorrar e invertir, directo a tu correo."
+  },
+  "whatsapp": {
+    "label": "Escríbeme por WhatsApp",
+    "message": "Hola Silvia, vengo de tu página y quiero información."
+  },
+  "meta": {
+    "home": {
+      "title": "Silvia Mercado | Coach Financiera y Autora de Finanzas Felices",
+      "description": "Aprende a ahorrar e invertir sin arriesgar tu patrimonio con Silvia Mercado, asesora certificada CNSG y autora de Finanzas Felices. Agenda tu consulta."
+    },
+    "about": {
+      "title": "Sobre mí · Silvia Mercado",
+      "description": "Asesora certificada con Cédula B ante la CNSG, más de 14 años de experiencia y autora de Finanzas Felices."
+    },
+    "book": {
+      "title": "Libro Finanzas Felices · Método F.E.L.I.Z.",
+      "description": "Aprende a ahorrar e invertir desde $50 MXN sin arriesgar tu patrimonio. Edición digital, física y bundle con consultoría."
+    },
+    "bookCheckout": {
+      "title": "Comprar Finanzas Felices · Silvia Mercado",
+      "description": "Elige tu edición y completa tu compra segura."
+    },
+    "services": {
+      "title": "Servicios de asesoría financiera · Silvia Mercado",
+      "description": "Auditoría financiera, plan de construcción de riqueza y coaching VIP. Precios en MXN."
+    },
+    "booking": {
+      "title": "Agenda tu consulta · Silvia Mercado",
+      "description": "Elige servicio, fecha y hora, y paga en línea. Recibes invitación de calendario y enlace de video."
+    },
+    "corporate": {
+      "title": "Bienestar financiero para empresas · Silvia Mercado",
+      "description": "Talleres de educación financiera para equipos, presenciales o en línea."
+    },
+    "blog": {
+      "title": "Blog · Tu dinero, paso a paso",
+      "description": "Artículos prácticos de ahorro, inversión, deudas, retiro y hábitos financieros."
+    },
+    "contact": {
+      "title": "Contacto · Silvia Mercado",
+      "description": "Escríbeme por WhatsApp o correo. Te respondo en un máximo de 2 días hábiles."
+    },
+    "freeChapter": {
+      "title": "Capítulo gratis de Finanzas Felices",
+      "description": "Recibe gratis en tu correo el primer capítulo del libro Finanzas Felices de Silvia Mercado."
+    },
+    "privacy": {
+      "title": "Aviso de privacidad · Silvia Mercado",
+      "description": "Cómo Silvia Mercado recopila, usa y protege tus datos personales, y cómo ejercer tus derechos ARCO."
+    },
+    "terms": {
+      "title": "Términos y condiciones · Silvia Mercado",
+      "description": "Condiciones de uso del sitio, compra del libro Finanzas Felices y contratación de servicios de asesoría."
+    },
+    "refunds": {
+      "title": "Política de reembolsos · Silvia Mercado",
+      "description": "Cuándo y cómo solicitar un reembolso o cancelar una sesión, libro o plan de coaching con Silvia Mercado."
+    },
+    "signIn": {
+      "title": "Entrar · Silvia Mercado",
+      "description": "Entra con un código que te enviamos por correo."
+    },
+    "account": {
+      "title": "Mi cuenta · Silvia Mercado",
+      "description": "Tus pedidos, descargas y sesiones."
+    },
+    "admin": {
+      "title": "Panel · Silvia Mercado",
+      "description": "Administración del sitio."
+    },
+    "thanks": {
+      "title": "Gracias por tu compra · Silvia Mercado",
+      "description": "Confirmación de compra."
+    },
+    "manage": {
+      "title": "Tu sesión · Silvia Mercado",
+      "description": "Reprograma o cancela tu sesión."
+    },
+    "confirmation": {
+      "title": "Confirmación · Silvia Mercado",
+      "description": "Confirmación de correo."
+    },
+    "notFound": {
+      "title": "Página no encontrada · Silvia Mercado",
+      "description": "Esta página no existe."
+    }
+  },
+  "home": {
+    "hero": {
+      "titleBefore": "Toma control de tus Finanzas con",
+      "titleEm": "Silvia Mercado",
+      "subtitleBefore": "Te ayudo a manejar tu dinero para ahorrar e invertir",
+      "subtitleEm": "SIN ARRIESGAR TU PATRIMONIO.",
+      "ctaPrimary": "Agendar una Consulta",
+      "ctaSecondary": "Obtener mi Libro",
+      "badgeTitle": "Certificada CNSG",
+      "badgeText": "Cédula B",
+      "photoAlt": "Silvia Mercado, coach financiera certificada"
+    },
+    "statsAria": "Cifras",
+    "stats": [
+      {
+        "value": "1,000+",
+        "label": "personas asesoradas"
+      },
+      {
+        "value": "14+",
+        "label": "años de experiencia"
+      },
+      {
+        "value": "CNSG",
+        "label": "Certificada, Cédula B"
+      },
+      {
+        "value": "$50 MXN",
+        "label": "Invierte desde"
+      }
+    ],
+    "clientsTitle": "Ha capacitado equipos en",
+    "services": {
+      "eyebrow": "Servicios",
+      "title": "Cómo te puedo ayudar"
+    },
+    "book": {
+      "eyebrow": "El libro",
+      "title": "Finanzas Felices con el Método F.E.L.I.Z.",
+      "acronym": "Finanzas Estratégicas con Liderazgo, Inteligencia y Zenitud",
+      "body": "Descubre cómo crear una relación sana con tu dinero… sin arriesgar tu patrimonio, para lograr la libertad que siempre has buscado.",
+      "bullets": [
+        "Método F.E.L.I.Z. paso a paso",
+        "Ahorrar e invertir desde $50 MXN",
+        "Sin arriesgar tu patrimonio"
+      ],
+      "buy": "Comprar el libro",
+      "free": "Descargar Capítulo Gratis",
+      "photoAlt": "Silvia Mercado con su libro Finanzas Felices"
+    },
+    "compare": {
+      "eyebrow": "Dani vs. Carolina",
+      "title": "¿Cuál de las dos eres o quieres llegar a ser?",
+      "dani": "Dani",
+      "daniItems": [
+        "Hace presupuestos y tiene metas de ahorro claras",
+        "Es accionista de las mejores empresas del mundo",
+        "Gasta con confianza",
+        "Tiene una pensión de retiro asegurada"
+      ],
+      "carolina": "Carolina",
+      "carolinaItems": [
+        "No le alcanza para llegar a fin de mes",
+        "Tiene deudas con tarjetas de crédito",
+        "No puede pagar atención médica especializada",
+        "Lleva 15 años trabajando sin ahorrar",
+        "No sabe cómo se va a retirar"
+      ],
+      "close": "La diferencia no está en cuánto ganan, sino en cómo administran su dinero.",
+      "cta": "Conviértete en Dani"
+    },
+    "testimonials": {
+      "eyebrow": "Testimonios",
+      "title": "Lo que dicen quienes ya trabajaron conmigo"
+    },
+    "lead": {
+      "eyebrow": "Gratis",
+      "title": "Lee el primer capítulo de Finanzas Felices",
+      "text": "Déjame tu correo y te lo envío."
+    },
+    "final": {
+      "title": "¿Lista para transformar tu futuro financiero?",
+      "text": "Trabajemos juntas para crear la libertad financiera que mereces.",
+      "ctaBooking": "Agendar una Consulta",
+      "ctaBook": "Obtener mi Libro"
+    }
+  },
+  "serviceCard": {
+    "reserve": "Reservar ahora",
+    "duration": "{{count}} min",
+    "monthly": "Mensual"
+  },
+  "services": {
+    "eyebrow": "Servicios",
+    "title": "Elige cómo quieres empezar",
+    "subtitle": "Te ayudo a manejar tu dinero para ahorrar e invertir SIN ARRIESGAR TU PATRIMONIO.",
+    "disclaimer": "Las sesiones son educativas y no constituyen una recomendación de inversión personalizada. Toda inversión implica riesgos.",
+    "how": {
+      "eyebrow": "Cómo funciona",
+      "title": "Tres pasos para empezar"
+    },
+    "steps": [
+      {
+        "title": "Elige tu servicio",
+        "text": "Escoge la asesoría que mejor se adapte a tu momento financiero."
+      },
+      {
+        "title": "Agenda y paga",
+        "text": "Elige fecha y hora, confirma tu correo con un código y paga en línea."
+      },
+      {
+        "title": "Recibe tu sesión",
+        "text": "Te llega la confirmación con invitación de calendario y enlace de video."
+      }
+    ],
+    "cta": "Agendar una Consulta"
+  },
+  "about": {
+    "eyebrow": "Sobre mí",
+    "title": "Coach Financiera Certificada y Autora",
+    "subtitle": "Hola, soy Silvia Mercado. Soy asesora certificada con Cédula B ante la CNSG y autora del libro «Finanzas Felices». Te ayudo a manejar tu dinero para ahorrar e invertir SIN ARRIESGAR TU PATRIMONIO.",
+    "ctaWork": "Trabajar conmigo",
+    "ctaStory": "Leer mi historia",
+    "photoAlt": "Retrato de Silvia Mercado",
+    "facts": [
+      "1,000+ personas asesoradas",
+      "Libro publicado 2024",
+      "Certificación CNSG",
+      "6+ empresas capacitadas",
+      "Inversión mínima $50 MXN",
+      "14+ años de experiencia"
+    ],
+    "story": {
+      "eyebrow": "Mi historia",
+      "title": "Mi camino en las finanzas"
+    },
+    "timeline": [
+      {
+        "year": "2010",
+        "text": "Inicios en servicios financieros"
+      },
+      {
+        "year": "2015",
+        "text": "Certificación CNSG (Cédula B, Comisión Nacional de Seguros y Fianzas)"
+      },
+      {
+        "year": "2018",
+        "text": "Diplomado en Mercados Financieros e Inversión en Bolsa, Tec de Monterrey"
+      },
+      {
+        "year": "2020",
+        "text": "Graduada de la Escuela Dale Carnegie; miembro de Million Dollar Round Table (MDRT)"
+      },
+      {
+        "year": "2022",
+        "text": "Presidenta del capítulo C+ de Business Network International (BNI); miembro de Coparmex"
+      },
+      {
+        "year": "2024",
+        "text": "Autora de «Finanzas Felices»"
+      }
+    ],
+    "mission": "«Mi misión es ayudarte a crear una relación sana con tu dinero a través del método F.E.L.I.Z. Cada estrategia que enseño está respaldada por mi certificación CNSG y años de experiencia real.»",
+    "specialties": {
+      "eyebrow": "Especialidades y valores",
+      "title": "Lo que hago y lo que me guía"
+    },
+    "specialtyList": [
+      "Asesoría financiera certificada",
+      "Planificación de inversiones",
+      "Método F.E.L.I.Z.",
+      "Estructuración financiera",
+      "Educación financiera",
+      "Capacitación corporativa"
+    ],
+    "values": [
+      {
+        "title": "Compromiso auténtico",
+        "text": "Acompaño cada caso con honestidad, sin prometerte resultados mágicos."
+      },
+      {
+        "title": "Método F.E.L.I.Z.",
+        "text": "Una relación sana con el dinero sin arriesgar tu patrimonio."
+      },
+      {
+        "title": "Experiencia corporativa",
+        "text": "He llevado mis programas a equipos de empresas en distintos sectores."
+      },
+      {
+        "title": "Inversión accesible",
+        "text": "Desde $50 MXN puedes ser socia de las mejores empresas del mundo."
+      },
+      {
+        "title": "Más allá de las finanzas",
+        "text": "Mi trabajo en BNI y Coparmex, programas de bienestar financiero, Dale Carnegie y MDRT."
+      }
+    ],
+    "final": {
+      "title": "Trabajemos juntas para crear la libertad financiera que mereces.",
+      "ctaBooking": "Agendar una Consulta",
+      "ctaBook": "Obtener mi Libro"
+    }
+  },
+  "book": {
+    "eyebrow": "Libro publicado en 2024",
+    "title": "Finanzas Felices con el Método F.E.L.I.Z.",
+    "subtitle": "Estructuremos tus finanzas para que puedas ahorrar e invertir a corto, mediano y largo plazo.",
+    "buy": "Comprar el libro",
+    "free": "Capítulo gratis",
+    "photoAlt": "Silvia Mercado sosteniendo su libro Finanzas Felices",
+    "myth": {
+      "p1": "Muchas personas piensan que para ahorrar necesitan dinero de sobra. Si ese es tu caso, no estás sola.",
+      "p2Before": "Ahorrar",
+      "p2Em": "NO TIENE NADA QUE VER con que te sobre dinero",
+      "p2After": "… sino con cómo administras lo que tienes. También empieza por reconocer tus HÁBITOS FINANCIEROS. ¿A quién no le gusta darse un lujito de vez en cuando?",
+      "close": "TODOS PODEMOS AHORRAR E INVERTIR."
+    },
+    "pillars": {
+      "eyebrow": "Los 5 pilares",
+      "title": "El Método F.E.L.I.Z.",
+      "items": [
+        {
+          "letter": "F",
+          "name": "Finanzas",
+          "text": "Establece tus bases financieras sólidas"
+        },
+        {
+          "letter": "E",
+          "name": "Estratégicas",
+          "text": "Planifica tu futuro financiero"
+        },
+        {
+          "letter": "L",
+          "name": "Liderazgo",
+          "text": "Toma control de tu dinero"
+        },
+        {
+          "letter": "I",
+          "name": "Inteligencia",
+          "text": "Invierte de manera inteligente"
+        },
+        {
+          "letter": "Z",
+          "name": "Zenitud",
+          "text": "Encuentra paz en tus finanzas"
+        }
+      ]
+    },
+    "errors": {
+      "eyebrow": "Errores comunes",
+      "title": "Después de asesorar a más de 1,000 personas, he notado 4 errores",
+      "items": [
+        {
+          "title": "Creer que ahorrar una o dos veces será suficiente",
+          "text": "El ahorro es un hábito: sin constancia, el dinero se va antes de crecer."
+        },
+        {
+          "title": "No llevar control de gastos",
+          "text": "Si no sabes a dónde va tu dinero, no puedes decidir a dónde quieres que vaya."
+        },
+        {
+          "title": "Abandonar proyectos de ahorro por deseos instantáneos",
+          "text": "Un antojo no debe borrar la meta que de verdad te importa."
+        },
+        {
+          "title": "Creer en inversiones «mágicas»",
+          "text": "Si promete altos rendimientos sin riesgo, desconfía: esas promesas no existen."
+        }
+      ]
+    },
+    "objections": [
+      {
+        "q": "«Tengo miedo de invertir y perderlo todo.»",
+        "a": "A mayor riesgo, mayor rendimiento… por eso lo primero es conocer tu perfil de inversionista."
+      },
+      {
+        "q": "«Para invertir tengo que ser millonario.»",
+        "a": "En México hay instrumentos desde $50 MXN que te permiten invertir en Amazon, Meta, Google, Netflix y más."
+      }
+    ],
+    "formats": {
+      "eyebrow": "Formatos",
+      "title": "Elige tu edición",
+      "note": "Precios en pesos mexicanos (MXN). Envío gratis dentro de México.",
+      "buy": "Comprar"
+    },
+    "bonuses": {
+      "eyebrow": "Bonos",
+      "title": "Incluidos con tu compra",
+      "items": [
+        {
+          "name": "Libro de trabajo para construir riqueza",
+          "text": "Ejercicios para aplicar el método paso a paso."
+        },
+        {
+          "name": "Plantillas para establecer metas",
+          "text": "Formatos para definir y dar seguimiento a tus metas de ahorro."
+        },
+        {
+          "name": "Calculadora de inversión",
+          "text": "Visualiza cómo puede crecer tu dinero con distintos plazos."
+        },
+        {
+          "name": "Acceso a curso de certificación (4 semanas)",
+          "text": "Un curso corto para profundizar en el método."
+        }
+      ]
+    },
+    "faq": {
+      "eyebrow": "Preguntas frecuentes",
+      "title": "Resuelvo tus dudas",
+      "items": [
+        {
+          "q": "¿Cómo recibo el libro digital?",
+          "a": "Recibes los enlaces de descarga (PDF, EPUB y MOBI) por correo en cuanto se confirma tu pago, y siempre los tienes en tu cuenta."
+        },
+        {
+          "q": "¿Cómo llega el libro físico?",
+          "a": "Te enviamos un número de rastreo en cuanto tu pedido sale. El envío es gratis dentro de México."
+        },
+        {
+          "q": "¿Puedo pagar en OXXO?",
+          "a": "Sí, para el libro puedes pagar con tarjeta o en efectivo en OXXO. Tu pedido se confirma cuando el pago se acredita."
+        },
+        {
+          "q": "¿Puedo pedir reembolso?",
+          "a": "Revisa nuestra política de reembolsos antes de comprar."
+        },
+        {
+          "q": "¿Puedo pedir factura (CFDI)?",
+          "a": "Sí. Al comprar, marca «¿Requieres factura?» e incluye tu RFC, régimen fiscal y código postal fiscal."
+        }
+      ]
+    },
+    "final": {
+      "title": "Empieza hoy con tu libertad financiera",
+      "cta": "Agenda tu asesoría personalizada"
+    }
+  },
+  "corporate": {
+    "eyebrow": "Empresas",
+    "title": "Bienestar financiero para tu equipo",
+    "subtitle": "Talleres prácticos para que tus colaboradores ahorren, inviertan y tomen mejores decisiones con su dinero.",
+    "clientsTitle": "Ha capacitado equipos en",
+    "topics": {
+      "eyebrow": "Temas",
+      "title": "Qué puede aprender tu equipo"
+    },
+    "topicList": [
+      "Educación financiera",
+      "Planificación de inversiones",
+      "Método F.E.L.I.Z. para equipos",
+      "Ahorro y manejo de deudas",
+      "Bienestar financiero para colaboradores"
+    ],
+    "formats": {
+      "eyebrow": "Formatos",
+      "title": "Se adapta a tu empresa"
+    },
+    "formatItems": {
+      "presencial": {
+        "title": "Presencial",
+        "text": "Nos reunimos en tus oficinas o en el lugar que elijas."
+      },
+      "en_linea": {
+        "title": "En línea",
+        "text": "Sesiones por video para equipos distribuidos o en distintas ciudades."
+      },
+      "platica": {
+        "title": "Plática",
+        "text": "Una sesión de formato corto para tu evento o junta."
+      },
+      "multisesion": {
+        "title": "Multisesión",
+        "text": "Un programa de varias sesiones para acompañar a tu equipo en el tiempo."
+      }
+    },
+    "wizard": {
+      "title": "Solicita una cotización",
+      "subtitle": "Tres pasos y te respondo con una propuesta en máximo 2 días hábiles.",
+      "steps": {
+        "company": "Empresa",
+        "program": "Programa",
+        "contact": "Contacto"
+      },
+      "company": "Empresa",
+      "employees": "Número de colaboradores",
+      "employeesPlaceholder": "Selecciona un rango",
+      "employeeOptions": {
+        "1-50": "1 a 50",
+        "51-200": "51 a 200",
+        "201-500": "201 a 500",
+        "500+": "Más de 500"
+      },
+      "city": "Ciudad",
+      "format": "Formato",
+      "topics": "Temas de interés",
+      "date": "Fecha tentativa",
+      "message": "¿Algo más que deba saber?",
+      "contactName": "Persona de contacto",
+      "submit": "Solicitar cotización",
+      "doneTitle": "¡Gracias! Recibí tu solicitud.",
+      "doneText": "Te envié una confirmación por correo. Te respondo con una propuesta muy pronto."
+    }
+  },
+  "blog": {
+    "eyebrow": "Blog",
+    "title": "Tu dinero, paso a paso",
+    "subtitle": "Artículos prácticos para ahorrar, invertir y tomar mejores decisiones con tu dinero.",
+    "all": "Todos",
+    "categories": {
+      "ahorro": "Ahorro",
+      "inversion": "Inversión",
+      "deudas": "Deudas",
+      "retiro": "Retiro",
+      "habitos": "Hábitos"
+    },
+    "emptyTitle": "Estamos preparando los primeros artículos",
+    "emptyText": "Suscríbete al boletín para recibirlos antes que nadie.",
+    "readMore": "Leer artículo",
+    "back": "Todos los artículos",
+    "published": "Publicado el {{date}}",
+    "notFoundTitle": "No encontramos este artículo",
+    "newsletterTitle": "¿Te gustó? Recibe el próximo en tu correo",
+    "ctas": {
+      "libro": {
+        "title": "Aprende el método completo",
+        "text": "En Finanzas Felices te explico paso a paso cómo ahorrar e invertir sin arriesgar tu patrimonio.",
+        "button": "Conocer el libro"
+      },
+      "consulta": {
+        "title": "¿Quieres revisarlo con tu caso?",
+        "text": "En una sesión armamos tu plan a tu medida.",
+        "button": "Agendar una consulta"
+      },
+      "capitulo": {
+        "title": "Lee el primer capítulo gratis",
+        "text": "Te lo envío a tu correo en un minuto.",
+        "button": "Quiero mi capítulo"
+      }
+    }
+  },
+  "contact": {
+    "eyebrow": "Contacto",
+    "title": "Hablemos",
+    "subtitle": "Cuéntame en qué te puedo ayudar. Te respondo en un máximo de 2 días hábiles.",
+    "whatsappTitle": "WhatsApp",
+    "whatsappText": "La forma más rápida de contactarme.",
+    "whatsappCta": "Abrir WhatsApp",
+    "emailTitle": "Correo",
+    "fields": {
+      "name": "Nombre",
+      "email": "Correo electrónico",
+      "phone": "Teléfono",
+      "topic": "¿En qué te puedo ayudar?",
+      "message": "Mensaje"
+    },
+    "topicPlaceholder": "Selecciona una opción",
+    "topics": {
+      "consulta": "Una consulta personalizada",
+      "libro": "El libro Finanzas Felices",
+      "empresas": "Capacitación para empresas",
+      "otro": "Otro tema"
+    },
+    "submit": "Enviar mensaje",
+    "doneTitle": "¡Gracias por escribirme!",
+    "doneText": "Te envié una confirmación por correo. Te respondo muy pronto."
+  },
+  "freeChapter": {
+    "eyebrow": "Gratis",
+    "title": "Lee el primer capítulo de Finanzas Felices",
+    "text": "Déjame tu correo y te lo envío. Es una forma sencilla de conocer el método antes de decidir.",
+    "benefits": [
+      "El Método F.E.L.I.Z. de un vistazo",
+      "Ideas para ahorrar sin sentir que te privas de todo",
+      "Cómo empezar a invertir desde $50 MXN"
+    ],
+    "photoAlt": "Silvia Mercado con el libro Finanzas Felices"
+  },
+  "lead": {
+    "emailLabel": "Correo electrónico",
+    "emailPlaceholder": "tu@correo.com",
+    "nameLabel": "Tu nombre",
+    "namePlaceholder": "¿Cómo te llamas?",
+    "submitChapter": "Descargar Capítulo Gratis",
+    "submitNewsletter": "Suscribirme al boletín",
+    "noSpam": "Sin spam. Puedes darte de baja cuando quieras.",
+    "pendingTitle": "¡Revisa tu correo!",
+    "pendingText": "Te envié un enlace para confirmar tu correo. Al confirmarlo te llega {{what}}.",
+    "pendingWhatChapter": "tu capítulo gratis",
+    "pendingWhatNewsletter": "el boletín",
+    "spamHint": "Si no lo ves en unos minutos, revisa tu carpeta de spam o promociones.",
+    "confirmedTitle": "¡Listo!",
+    "confirmedText": "Ya estabas suscrita. Te reenvié el capítulo a tu correo."
+  },
+  "confirmation": {
+    "ok": {
+      "title": "¡Correo confirmado!",
+      "text": "Te envié el capítulo gratis a tu bandeja. En los próximos días te compartiré tres ideas para empezar a ahorrar e invertir.",
+      "cta": "Conocer el libro completo"
+    },
+    "baja": {
+      "title": "Te diste de baja",
+      "text": "Ya no recibirás más correos del boletín. Si fue un error, puedes suscribirte de nuevo cuando quieras."
+    },
+    "invalido": {
+      "title": "Este enlace ya no es válido",
+      "text": "Es posible que ya lo hayas usado. Si no recibiste tu capítulo, pídelo de nuevo.",
+      "cta": "Pedir mi capítulo"
+    }
+  },
+  "legal": {
+    "eyebrow": "Legal",
+    "draftNotice": "Borrador: revisar con un abogado antes de publicar. Los datos entre corchetes están pendientes de confirmar.",
+    "privacy": {
+      "title": "Aviso de privacidad",
+      "sections": [
+        {
+          "heading": "Responsable",
+          "body": "Silvia Mercado es responsable del tratamiento de tus datos personales. [CONFIRMAR domicilio y correo de contacto]."
+        },
+        {
+          "heading": "Datos que recabamos",
+          "body": "Nombre, correo electrónico y número de teléfono o WhatsApp. Cuando lo solicites, también RFC y datos de facturación, y dirección de envío para pedidos físicos. Los datos de tu tarjeta los procesa Stripe; nunca pasan por nuestros servidores."
+        },
+        {
+          "heading": "Finalidades",
+          "body": "Enviarte el capítulo gratuito y el boletín (solo si lo confirmas), agendar consultas, procesar compras, emitir CFDI y dar seguimiento a tus pedidos."
+        },
+        {
+          "heading": "Transferencias",
+          "body": "Compartimos lo mínimo necesario con proveedores que nos ayudan a operar: Stripe (pagos), Resend (correo) y TiDB Cloud (base de datos)."
+        },
+        {
+          "heading": "Tus derechos ARCO",
+          "body": "Puedes ejercer tus derechos de acceso, rectificación, cancelación y oposición escribiendo a [CONFIRMAR correo]. Puedes darte de baja de las comunicaciones en cualquier momento desde el enlace de cada correo."
+        }
+      ]
+    },
+    "terms": {
+      "title": "Términos y condiciones",
+      "sections": [
+        {
+          "heading": "Uso del sitio",
+          "body": "Este sitio es de uso personal e informativo. Está prohibido copiar o revender su contenido sin autorización."
+        },
+        {
+          "heading": "Carácter educativo",
+          "body": "El contenido es educativo y no constituye una recomendación de inversión personalizada. Toda inversión implica riesgos; consulta tu perfil de inversionista antes de decidir."
+        },
+        {
+          "heading": "Precios y compras",
+          "body": "Los precios se muestran en pesos mexicanos (MXN). [CONFIRMAR si incluyen IVA]. Los pagos se procesan con Stripe con tarjeta o, para el libro, en efectivo en OXXO."
+        },
+        {
+          "heading": "Consultas",
+          "body": "Puedes reprogramar o cancelar tu sesión hasta 24 horas antes desde el enlace de tu correo de confirmación."
+        },
+        {
+          "heading": "Propiedad intelectual",
+          "body": "Los textos, el método F.E.L.I.Z. y las imágenes son propiedad de Silvia Mercado."
+        }
+      ]
+    },
+    "refunds": {
+      "title": "Política de reembolsos",
+      "sections": [
+        {
+          "heading": "Libro digital",
+          "body": "Por tratarse de un producto de descarga inmediata, [CONFIRMAR condiciones de reembolso]."
+        },
+        {
+          "heading": "Libro físico",
+          "body": "[CONFIRMAR plazo para solicitar reembolso, condiciones de devolución y quién cubre el envío de regreso]."
+        },
+        {
+          "heading": "Consultorías y servicios",
+          "body": "Puedes cancelar hasta 24 horas antes de tu sesión. [CONFIRMAR si la cancelación da derecho a reembolso total, parcial o a reprogramar]."
+        },
+        {
+          "heading": "Coaching VIP",
+          "body": "La suscripción mensual se puede cancelar en cualquier momento; dejará de cobrarse a partir del siguiente periodo. [CONFIRMAR]."
+        }
+      ]
+    }
+  },
+  "wizard": {
+    "progress": "Paso {{current}} de {{total}}",
+    "steps": {
+      "service": "Servicio",
+      "edition": "Edición",
+      "date": "Fecha",
+      "details": "Tus datos",
+      "shipping": "Envío",
+      "invoice": "Factura",
+      "review": "Revisar",
+      "pay": "Pago"
+    }
+  },
+  "checkout": {
+    "bookingTitle": "Reserva tu consulta",
+    "bookingSubtitle": "Elige tu servicio, la fecha que te acomode y paga en línea.",
+    "bookTitle": "Compra Finanzas Felices",
+    "bookSubtitle": "Elige tu edición y completa tu compra segura.",
+    "chooseService": "¿Qué servicio quieres?",
+    "chooseEdition": "¿Qué edición quieres?",
+    "chooseDate": "Elige fecha y hora",
+    "includesSession": "Tu bundle incluye una consultoría de 60 minutos. Elige cuándo la quieres.",
+    "timezoneNote": "Horarios del centro de México (CDMX).",
+    "loadingSlots": "Buscando horarios…",
+    "noSlots": "No hay horarios disponibles estos días. Prueba con la siguiente semana.",
+    "noSlotsDay": "Sin horarios este día.",
+    "prevWeek": "Semana anterior",
+    "nextWeek": "Semana siguiente",
+    "selected": "Elegiste: {{when}}",
+    "detailsTitle": "Tus datos",
+    "verifyText": "Confirma tu correo con un código. Así guardamos tu compra en tu cuenta, sin contraseñas.",
+    "verifiedAs": "Continúas como {{email}}",
+    "notYou": "¿No eres tú?",
+    "firstName": "Nombre",
+    "lastName": "Apellidos",
+    "phone": "WhatsApp o celular",
+    "phoneHint": "10 dígitos. Lo uso solo para temas de tu pedido o sesión.",
+    "goal": "¿Qué te gustaría lograr?",
+    "goalPlaceholder": "Por ejemplo: quiero empezar a ahorrar sin sentir que me privo de todo",
+    "shippingTitle": "¿A dónde te lo enviamos?",
+    "shippingNote": "Envío gratis dentro de México. Te mandamos la guía de rastreo por correo.",
+    "street": "Calle",
+    "extNumber": "Número exterior",
+    "intNumber": "Interior",
+    "neighborhood": "Colonia",
+    "city": "Ciudad o municipio",
+    "state": "Estado",
+    "statePlaceholder": "Selecciona tu estado",
+    "postalCode": "Código postal",
+    "references": "Referencias",
+    "invoiceTitle": "Factura (CFDI)",
+    "needsInvoice": "¿Requieres factura?",
+    "invoiceHint": "Te la enviamos por correo después del pago.",
+    "rfc": "RFC",
+    "legalName": "Nombre o razón social (como aparece en tu constancia)",
+    "taxRegime": "Régimen fiscal",
+    "invoicePostalCode": "Código postal fiscal",
+    "cfdiUse": "Uso del CFDI",
+    "select": "Selecciona",
+    "reviewTitle": "Revisa y paga",
+    "product": "Producto",
+    "session": "Tu sesión",
+    "shipTo": "Envío a",
+    "invoice": "Factura",
+    "invoiceYes": "Sí, RFC {{rfc}}",
+    "invoiceNo": "No",
+    "contact": "Contacto",
+    "acceptTerms": "Acepto los <terms>términos</terms>, el <privacy>aviso de privacidad</privacy> y la <refunds>política de reembolsos</refunds>.",
+    "marketingOptIn": "Quiero recibir el boletín Finanzas Felices.",
+    "payNoteCard": "Pago seguro con tarjeta de crédito o débito.",
+    "payNoteOxxo": "Paga con tarjeta o en efectivo en OXXO.",
+    "subscriptionNote": "Se cobra {{amount}} cada mes. Puedes cancelar cuando quieras.",
+    "holdNote": "Apartamos tu horario 30 minutos mientras pagas.",
+    "slotTakenHint": "Alguien acaba de tomar ese horario. Elige otro, por favor.",
+    "toPayment": "Continuar al pago",
+    "preparing": "Preparando tu pago seguro…",
+    "couponToggle": "¿Tienes un cupón?",
+    "couponLabel": "Código del cupón",
+    "couponApply": "Aplicar",
+    "couponRemove": "Quitar",
+    "couponApplied": "Cupón {{code}} aplicado",
+    "couponFirstMonth": "El descuento aplica al primer mes.",
+    "couponMinCharge": "El total mínimo para pagar en línea es $10 MXN.",
+    "subtotal": "Subtotal",
+    "discount": "Descuento",
+    "free": "Gratis",
+    "confirmFree": "Confirmar pedido gratis",
+    "freeNote": "Tu cupón cubre el total: no necesitas pagar."
+  },
+  "thanks": {
+    "confirming": "Confirmando tu pago…",
+    "paidTitle": "¡Gracias por tu compra!",
+    "paidText": "Te envié la confirmación a {{email}}.",
+    "pendingTitle": "Tu pedido está apartado",
+    "pendingText": "En cuanto se acredite tu pago (por ejemplo en OXXO) te enviamos la confirmación por correo.",
+    "order": "Pedido {{number}}",
+    "downloads": "Descarga tu libro",
+    "downloadsPending": "Tu archivo estará disponible en tu cuenta muy pronto; te avisamos por correo.",
+    "session": "Tu sesión",
+    "sessionNote": "Te llegó la invitación para tu calendario. Puedes reprogramar desde el correo hasta 24 horas antes.",
+    "shipping": "Te enviaremos la guía de rastreo en cuanto tu libro salga.",
+    "toAccount": "Ir a mi cuenta",
+    "home": "Volver al inicio",
+    "missing": "No encontramos tu compra. Si ya pagaste, revisa tu correo o entra a tu cuenta.",
+    "checkingText": "Estamos confirmando tu pago con el banco. Esto tarda unos segundos."
+  },
+  "manage": {
+    "eyebrow": "Tu sesión",
+    "loading": "Buscando tu sesión…",
+    "notFoundTitle": "No encontramos esta sesión",
+    "notFoundText": "El enlace puede haber caducado. Revisa el correo más reciente o entra a tu cuenta.",
+    "service": "Servicio",
+    "when": "Cuándo",
+    "join": "Entrar a la videollamada",
+    "reschedule": "Reprogramar",
+    "cancel": "Cancelar sesión",
+    "cancelTitle": "¿Cancelar tu sesión?",
+    "cancelReason": "Motivo (opcional)",
+    "confirmCancel": "Sí, cancelar",
+    "keep": "No, mantener",
+    "pickNew": "Elige tu nueva fecha",
+    "confirmReschedule": "Confirmar nueva fecha",
+    "tooLate": "Faltan menos de {{hours}} horas para tu sesión, así que ya no se puede cambiar en línea. Escríbeme por WhatsApp y lo vemos.",
+    "rescheduledDone": "¡Listo! Tu sesión cambió de fecha. Te enviamos la nueva invitación por correo.",
+    "cancelledDone": "Tu sesión fue cancelada. Te enviamos la confirmación por correo."
+  },
+  "auth": {
+    "customerTitle": "Entra a tu cuenta",
+    "customerSubtitle": "Sin contraseñas: te enviamos un código de 6 dígitos a tu correo.",
+    "adminTitle": "Panel de administración",
+    "adminSubtitle": "Entra con el código que llega a tu correo.",
+    "emailLabel": "Correo electrónico",
+    "sendCode": "Enviarme un código",
+    "codeLabel": "Código de 6 dígitos",
+    "codeSent": "Te enviamos un código a {{email}}. Vence en 10 minutos.",
+    "resend": "Reenviar código",
+    "resendIn": "Reenviar en {{seconds}} s",
+    "changeEmail": "Usar otro correo",
+    "verify": "Entrar",
+    "verifying": "Verificando…",
+    "digitOf": "Dígito {{current}} de {{total}}",
+    "adminNote": "Si tu correo tiene acceso, te llegará el código en unos segundos."
+  },
+  "account": {
+    "kicker": "Mi cuenta",
+    "nav": {
+      "overview": "Inicio",
+      "orders": "Pedidos",
+      "bookings": "Sesiones",
+      "profile": "Perfil"
+    },
+    "hello": "Hola, {{name}}",
+    "helloFallback": "Hola",
+    "overviewText": "Aquí tienes tus compras, descargas y sesiones.",
+    "cardOrders": "Mis pedidos",
+    "cardBookings": "Mis sesiones",
+    "cardBook": "¿Aún no tienes el libro?",
+    "cardBooking": "Agendar una nueva sesión",
+    "ordersEmpty": "Todavía no tienes compras.",
+    "bookingsEmpty": "Todavía no tienes sesiones agendadas.",
+    "downloads": "Descargas",
+    "downloadPending": "Disponible pronto",
+    "tracking": "Guía: {{carrier}} {{tracking}}",
+    "invoiceRequested": "Factura solicitada",
+    "invoiceSent": "Factura enviada",
+    "manage": "Reprogramar o cancelar",
+    "join": "Entrar a la videollamada",
+    "profileTitle": "Tus datos",
+    "downloadExpired": "Ese enlace de descarga venció. Descarga tu libro desde aquí.",
+    "downloadPendingNotice": "Tu archivo aún no está disponible. Te avisaremos por correo.",
+    "coupon": "Cupón {{code}}: −{{amount}}"
+  },
+  "admin": {
+    "kicker": "Panel",
+    "nav": {
+      "dashboard": "Resumen",
+      "orders": "Pedidos",
+      "bookings": "Citas",
+      "availability": "Disponibilidad",
+      "leads": "Contactos",
+      "messages": "Mensajes",
+      "blog": "Blog",
+      "testimonials": "Testimonios",
+      "products": "Precios",
+      "settings": "Ajustes",
+      "coupons": "Cupones"
+    },
+    "sections": {
+      "sales": "Ventas",
+      "agenda": "Agenda",
+      "marketing": "Marketing",
+      "site": "Sitio"
+    },
+    "stats": {
+      "revenue": "Ventas del mes",
+      "orders": "Pedidos pagados del mes",
+      "toShip": "Por enviar",
+      "invoices": "Facturas pendientes",
+      "upcoming": "Próximas sesiones",
+      "leads": "Contactos confirmados",
+      "leadsMonth": "Contactos nuevos del mes",
+      "messages": "Mensajes nuevos"
+    },
+    "orders": {
+      "filter": "Filtrar por estado",
+      "empty": "No hay pedidos con este filtro.",
+      "number": "Pedido",
+      "customer": "Cliente",
+      "items": "Producto",
+      "detailTitle": "Pedido {{number}}",
+      "shipTitle": "Marcar como enviado",
+      "carrier": "Paquetería",
+      "tracking": "Número de guía",
+      "markShipped": "Marcar enviado y avisar",
+      "invoiceTitle": "Factura (CFDI)",
+      "invoiceSent": "Factura enviada",
+      "markInvoiceSent": "Marcar factura como enviada",
+      "notes": "Notas internas",
+      "saveNotes": "Guardar notas",
+      "statusActions": "Cambiar estado",
+      "toFulfilled": "Marcar entregado",
+      "toRefunded": "Marcar reembolsado",
+      "toCancelled": "Cancelar pedido",
+      "refundHint": "El reembolso se hace en Stripe; aquí solo se registra.",
+      "back": "Todos los pedidos",
+      "paidAt": "Pagado",
+      "method": "Método",
+      "session": "Sesión",
+      "coupon": "Cupón"
+    },
+    "bookings": {
+      "upcoming": "Próximas",
+      "past": "Pasadas",
+      "empty": "No hay citas.",
+      "complete": "Completada",
+      "noShow": "No asistió",
+      "cancel": "Cancelar y avisar",
+      "cancelReason": "Motivo de la cancelación",
+      "goal": "Objetivo"
+    },
+    "availability": {
+      "weeklyTitle": "Horario semanal",
+      "weeklyText": "Horas en las que se pueden agendar sesiones (hora del centro de México).",
+      "addWindow": "Agregar horario",
+      "removeWindow": "Quitar",
+      "closed": "Cerrado",
+      "from": "Desde",
+      "to": "Hasta",
+      "saveRules": "Guardar horario",
+      "blocksTitle": "Días bloqueados",
+      "blocksText": "Vacaciones, eventos o cualquier rango en el que no quieras citas.",
+      "blockFrom": "Inicio",
+      "blockTo": "Fin",
+      "blockReason": "Motivo",
+      "addBlock": "Bloquear",
+      "noBlocks": "No hay bloqueos próximos."
+    },
+    "weekdays": [
+      "Domingo",
+      "Lunes",
+      "Martes",
+      "Miércoles",
+      "Jueves",
+      "Viernes",
+      "Sábado"
+    ],
+    "leads": {
+      "export": "Exportar CSV",
+      "empty": "Aún no hay contactos.",
+      "source": "Origen",
+      "sources": {
+        "free_chapter": "Capítulo gratis",
+        "newsletter": "Boletín",
+        "checkout": "Compra",
+        "contact": "Contacto"
+      },
+      "step": "Correos enviados"
+    },
+    "messages": {
+      "contact": "Contacto",
+      "corporate": "Empresas",
+      "empty": "No hay mensajes.",
+      "reply": "Responder por correo"
+    },
+    "blog": {
+      "new": "Nuevo artículo",
+      "empty": "Aún no hay artículos.",
+      "title": "Título",
+      "slug": "URL (slug)",
+      "slugHint": "Se genera del título si lo dejas vacío.",
+      "excerpt": "Resumen (aparece en la lista y en Google)",
+      "body": "Contenido",
+      "bodyHint": "Usa ## para subtítulos, **negritas**, *cursivas*, - listas y [texto](https://enlace).",
+      "category": "Categoría",
+      "cover": "Imagen de portada (URL https)",
+      "cta": "Llamado a la acción al final",
+      "ctas": {
+        "libro": "Libro",
+        "consulta": "Consulta",
+        "capitulo": "Capítulo gratis"
+      },
+      "status": "Estado",
+      "statuses": {
+        "draft": "Borrador",
+        "published": "Publicado"
+      },
+      "preview": "Vista previa",
+      "write": "Escribir",
+      "back": "Todos los artículos",
+      "view": "Ver en el sitio"
+    },
+    "testimonials": {
+      "new": "Nuevo testimonio",
+      "empty": "Aún no hay testimonios. Agrega solo testimonios reales, con permiso de la persona.",
+      "firstName": "Nombre",
+      "city": "Ciudad",
+      "quote": "Testimonio",
+      "photo": "Foto (URL https, opcional)",
+      "order": "Orden",
+      "permission": "La persona autorizó publicar su testimonio",
+      "published": "Publicado en el sitio",
+      "hidden": "Oculto"
+    },
+    "products": {
+      "intro": "Precios en pesos mexicanos. El mínimo que acepta Stripe es $10 MXN.",
+      "price": "Precio (MXN)",
+      "compareAt": "Precio de referencia (opcional)",
+      "features": "Qué incluye (uno por línea)",
+      "active": "Disponible para comprar",
+      "popular": "Marcar como «Más popular»"
+    },
+    "settings": {
+      "groups": {
+        "contact": "Contacto",
+        "booking": "Agenda",
+        "files": "Archivos del libro",
+        "social": "Redes sociales",
+        "notify": "Avisos"
+      },
+      "meeting_url": "Enlace de videollamada (Zoom o Meet)",
+      "admin_notify_email": "Correos que reciben avisos (separados por coma)",
+      "whatsapp_number": "WhatsApp (con lada de país, ej. 5215512345678)",
+      "contact_email": "Correo público de contacto",
+      "social_instagram": "Instagram",
+      "social_facebook": "Facebook",
+      "social_linkedin": "LinkedIn",
+      "social_youtube": "YouTube",
+      "social_tiktok": "TikTok",
+      "free_chapter_url": "Capítulo gratis (URL del PDF)",
+      "asset_pdf_url": "Libro digital PDF (URL privada)",
+      "asset_epub_url": "Libro digital EPUB (URL privada)",
+      "asset_mobi_url": "Libro digital MOBI (URL privada)",
+      "booking_min_notice_hours": "Anticipación mínima (horas)",
+      "booking_max_days_ahead": "Se puede agendar hasta (días)",
+      "filesHint": "Usa enlaces https privados (por ejemplo, de Google Drive o Dropbox con acceso por enlace). Solo los ven clientes con compra pagada."
+    },
+    "coupons": {
+      "new": "Nuevo cupón",
+      "empty": "Aún no hay cupones.",
+      "code": "Código",
+      "codeHint": "Se guarda en mayúsculas, sin espacios (ej. LANZAMIENTO20).",
+      "description": "Descripción interna (opcional)",
+      "type": "Tipo de descuento",
+      "types": {
+        "percent": "Porcentaje (%)",
+        "fixed": "Monto fijo (MXN)"
+      },
+      "value": "Valor",
+      "valuePercent": "Porcentaje (1 a 100)",
+      "valueFixed": "Monto en pesos",
+      "scope": "Aplica a",
+      "scopes": {
+        "all": "Todo",
+        "books": "Solo libros",
+        "services": "Solo consultas",
+        "products": "Productos específicos"
+      },
+      "products": "Productos",
+      "startsOn": "Válido desde (opcional)",
+      "expiresOn": "Vence el (opcional)",
+      "maxUses": "Límite total de usos (opcional)",
+      "oncePerCustomer": "Una sola vez por cliente",
+      "minPurchase": "Compra mínima en pesos (opcional)",
+      "active": "Activo",
+      "uses": "{{count}} usos",
+      "usesOf": "{{count}} de {{max}} usos",
+      "noExpiry": "Sin vencimiento",
+      "expires": "Vence {{date}}",
+      "inactive": "Inactivo",
+      "expired": "Vencido",
+      "usedUp": "Agotado",
+      "deactivate": "Desactivar",
+      "activate": "Activar",
+      "free": "100% = pedido gratis (sin pago)",
+      "summaryPercent": "{{value}}% de descuento",
+      "summaryFixed": "{{value}} de descuento"
+    }
+  },
+  "status": {
+    "order": {
+      "pending": "Pendiente",
+      "paid": "Pagado",
+      "fulfilled": "Entregado",
+      "shipped": "Enviado",
+      "cancelled": "Cancelado",
+      "refunded": "Reembolsado",
+      "expired": "Vencido"
+    },
+    "booking": {
+      "pending_payment": "Pago pendiente",
+      "confirmed": "Confirmada",
+      "completed": "Completada",
+      "cancelled": "Cancelada",
+      "no_show": "No asistió",
+      "expired": "Vencida"
+    },
+    "lead": {
+      "pending": "Sin confirmar",
+      "confirmed": "Confirmado",
+      "unsubscribed": "Dado de baja"
+    },
+    "contact": {
+      "new": "Nuevo",
+      "replied": "Respondido",
+      "archived": "Archivado"
+    },
+    "corporate": {
+      "new": "Nuevo",
+      "quoted": "Cotizado",
+      "won": "Ganado",
+      "lost": "Perdido",
+      "archived": "Archivado"
+    }
+  },
+  "notFound": {
+    "title": "Esta página no existe",
+    "text": "Puede que el enlace esté mal escrito o que la página se haya movido."
+  },
+  "validation": {
+    "required": "Este campo es obligatorio.",
+    "email": "Escribe un correo válido.",
+    "emailRequired": "Escribe tu correo.",
+    "phone": "Escribe un número de 10 dígitos.",
+    "phoneRequired": "Escribe tu número.",
+    "postalCode": "El código postal tiene 5 dígitos.",
+    "rfc": "Revisa tu RFC (12 o 13 caracteres).",
+    "taxRegime": "Elige tu régimen fiscal.",
+    "cfdiUse": "Elige el uso del CFDI.",
+    "legalName": "Escribe tu nombre o razón social.",
+    "nameRequired": "Escribe tu nombre y apellidos.",
+    "acceptTerms": "Para continuar, acepta los términos.",
+    "slotRequired": "Elige una fecha y hora.",
+    "shippingRequired": "Completa tu dirección de envío.",
+    "topic": "Elige una opción.",
+    "messageShort": "Cuéntame un poco más (mínimo 10 caracteres).",
+    "employees": "Elige un rango.",
+    "format": "Elige un formato.",
+    "topicsRequired": "Elige al menos un tema.",
+    "companyRequired": "Escribe el nombre de la empresa.",
+    "cityRequired": "Escribe la ciudad.",
+    "otpInvalid": "El código no es correcto. Revisa e intenta de nuevo.",
+    "otpExpired": "El código venció. Pide uno nuevo.",
+    "titleRequired": "Escribe un título.",
+    "excerptRequired": "Escribe un resumen.",
+    "bodyRequired": "Escribe el contenido.",
+    "category": "Elige una categoría.",
+    "url": "Usa un enlace que empiece con https://",
+    "testimonialPermission": "Solo se publican testimonios con permiso de la persona.",
+    "invalidRules": "Revisa los horarios: la hora de fin debe ser después de la de inicio.",
+    "overlappingRules": "Hay horarios que se enciman el mismo día.",
+    "invalidRange": "La fecha de fin debe ser después de la de inicio.",
+    "trackingRequired": "Escribe la paquetería y el número de guía.",
+    "price": "El precio debe ser de al menos $10 MXN y en pesos enteros.",
+    "number": "Escribe un número.",
+    "status": "Estado no válido.",
+    "couponCode": "El código debe tener de 3 a 40 letras, números, guiones o guiones bajos (sin espacios).",
+    "couponValue": "El porcentaje va de 1 a 100; el monto fijo, de $1 MXN en adelante.",
+    "couponProducts": "Elige al menos un producto.",
+    "couponDates": "La fecha de inicio debe ser antes del vencimiento.",
+    "couponMaxUses": "El límite de usos debe ser un número entero mayor que cero."
+  },
+  "errors": {
+    "unauthorized": "Tu sesión terminó. Entra de nuevo.",
+    "network": "No hay conexión. Revisa tu internet e intenta de nuevo.",
+    "server": "Algo salió mal de nuestro lado. Intenta de nuevo en un momento.",
+    "submitFailed": "No pudimos enviar tu información. Intenta de nuevo.",
+    "notFound": "No encontramos lo que buscas.",
+    "productNotFound": "Este producto ya no está disponible.",
+    "slotTaken": "Ese horario ya no está disponible. Elige otro, por favor.",
+    "tooManyRequests": "Demasiados intentos. Espera unos minutos.",
+    "tooManyCodes": "Pediste varios códigos seguidos. Espera 15 minutos o usa el último que te llegó.",
+    "otpLocked": "Demasiados intentos con este código. Pide uno nuevo.",
+    "otpSendFailed": "No pudimos enviar el código. Intenta de nuevo.",
+    "paymentsUnavailable": "Los pagos no están disponibles en este momento. Intenta más tarde.",
+    "invalidSession": "El enlace de pago no es válido.",
+    "bookingNotFound": "No encontramos esta sesión.",
+    "tooLateToChange": "Ya no se puede cambiar en línea; faltan menos de 24 horas.",
+    "invalidTransition": "Ese cambio de estado no está permitido.",
+    "notPhysical": "Este pedido no tiene envío.",
+    "slugTaken": "Ya existe un artículo con esa URL.",
+    "invalidId": "Identificador no válido.",
+    "jsonRequired": "Solicitud no válida.",
+    "invalidJson": "Solicitud no válida.",
+    "noScheduling": "Este producto no necesita fecha.",
+    "invalidSignature": "Firma no válida.",
+    "alreadyPaid": "Este pedido ya está pagado.",
+    "paymentFailed": "No se pudo completar el pago. Revisa los datos o intenta con otra tarjeta.",
+    "tooLarge": "La información es demasiado grande.",
+    "couponNotFound": "Ese cupón no existe o ya no está activo. Revisa cómo lo escribiste.",
+    "couponNotStarted": "Este cupón todavía no está vigente.",
+    "couponExpired": "Este cupón ya venció.",
+    "couponUsedUp": "Este cupón ya se agotó.",
+    "couponAlreadyUsed": "Ya usaste este cupón antes.",
+    "couponNotApplicable": "Este cupón no aplica para este producto.",
+    "couponMinPurchase": "Este cupón requiere una compra mínima mayor.",
+    "couponCodeTaken": "Ya existe un cupón con ese código.",
+    "couponInUse": "Este cupón ya se usó en pedidos; desactívalo en lugar de eliminarlo.",
+    "comingSoon": "El sitio abre muy pronto.",
+    "previewPassword": "Contraseña incorrecta.",
+    "previewNotConfigured": "El acceso anticipado no está configurado."
+  },
+  "payment": {
+    "title": "Pago seguro",
+    "subtitle": "Total: {{amount}}. Tus datos de tarjeta van cifrados directo a Stripe; nunca pasan por nuestros servidores.",
+    "method": "Forma de pago",
+    "methods": {
+      "card": "Tarjeta",
+      "oxxo": "Efectivo en OXXO"
+    },
+    "holder": "Nombre como aparece en la tarjeta",
+    "holderPlaceholder": "TU NOMBRE",
+    "number": "Número de tarjeta",
+    "expiry": "Vencimiento",
+    "cvc": "CVC",
+    "pay": "Pagar {{amount}}",
+    "processing": "Procesando tu pago…",
+    "secure": "Pago cifrado y procesado por Stripe. Aceptamos Visa, Mastercard y American Express.",
+    "oxxoSteps": [
+      "Genera tu ficha de pago (la puedes descargar o imprimir).",
+      "Paga en cualquier OXXO en un máximo de 3 días.",
+      "En cuanto se acredite tu pago te enviamos la confirmación por correo."
+    ],
+    "oxxoButton": "Generar ficha OXXO por {{amount}}",
+    "holdCountdown": "Tu horario está apartado {{time}} min más.",
+    "holdExpired": "Se terminó el tiempo para apartar tu horario. Elige uno de nuevo, por favor.",
+    "change": "Cambiar algo de mi pedido"
+  },
+  "comingSoon": {
+    "title": "Próximamente",
+    "secret": {
+      "label": "Acceso anticipado",
+      "submit": "Entrar",
+      "required": "Escribe la contraseña.",
+      "welcome": "Bienvenida, abriendo el sitio…",
+      "tooMany": "Demasiados intentos. Espera unos minutos."
+    },
+    "preview": {
+      "badge": "Vista previa",
+      "lock": "Cerrar"
+    }
+  }
+}

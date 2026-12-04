@@ -1,0 +1,257 @@
+/**
+ * Every TiDB repo method at least once against the real database, with its edge cases.
+ * Fixtures: @example.com emails / `smtest-` prefixes only (purged in afterAll + by the global setup).
+ * Never touches live config: settings use an `smtest-` key, availability rules are read-only.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Pool } from "mysql2/promise";
+import { createPool, createSqlRepo, sha256, type Repo } from "./index";
+import { createIntegrationTestPool, purgeTestLeftovers, TEST_PREFIX } from "./testDbCleanup";
+import { futureWeekdaySlot } from "./testHelpers";
+
+const run = `${TEST_PREFIX}${Date.now()}-r-`;
+const email = (n: string) => `${run}${n}@example.com`;
+let pool: Pool;
+let cleanup: Pool;
+let repo: Repo;
+const now = () => new Date().toISOString();
+
+beforeAll(() => {
+  pool = createPool();
+  cleanup = createIntegrationTestPool();
+  repo = createSqlRepo(pool);
+});
+afterAll(async () => {
+  await purgeTestLeftovers(cleanup, { prefix: run });
+  await cleanup.end();
+  await pool.end();
+});
+
+async function user(n: string) {
+  return repo.createUser({ email: email(n), first_name: "Ana", last_name: "Ñúñez", phone: "+525512345678", role: "customer" });
+}
+
+async function order(userId: number, opts: { physical?: boolean } = {}) {
+  const p = (await repo.getProductBySku(opts.physical ? "book-physical" : "svc-audit"))!;
+  const number = `SM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const id = await repo.createOrder(
+    {
+      order_number: number, user_id: userId, kind: p.kind, status: "pending", subtotal_cents: p.price_cents, shipping_cents: 0, total_cents: p.price_cents, coupon_id: null, coupon_code: null, discount_cents: 0,
+      contact_name: "Ana Ñúñez", contact_email: email("o"), contact_phone: null, shipping: opts.physical ? { street: "Calle 5 de Mayo #3 \"B\"", ext_number: "1", neighborhood: "Centro", city: "Mérida", state: "Yucatán", postal_code: "97000" } : null,
+      needs_invoice: false, invoice: null,
+    },
+    [{ product_id: p.id, sku: p.sku, name: p.name, unit_price_cents: p.price_cents, quantity: 1 }],
+  );
+  return { id, number, product: p };
+}
+
+describe("users / OTP / sessions", () => {
+  it("UTF-8 names round-trip; OTP lifecycle; session purge", async () => {
+    const u = await user("auth");
+    expect((await repo.getUserById(u.id))?.last_name).toBe("Ñúñez");
+    expect(await repo.getUserByEmail(email("nobody"))).toBeNull();
+    const otp = await repo.createOtp({ user_id: u.id, code_hash: sha256("x"), purpose: "login", expires_at: new Date(Date.now() + 600_000).toISOString(), ip: "1.2.3.4" });
+    expect(await repo.countOtpsSince(u.id, new Date(Date.now() - 60_000).toISOString())).toBe(1);
+    await repo.bumpOtpAttempts(otp);
+    expect((await repo.getActiveOtp(u.id, now()))?.attempts).toBe(1);
+    await repo.consumeOtp(otp);
+    expect(await repo.getActiveOtp(u.id, now())).toBeNull();
+    const tok = sha256(`${run}s`);
+    await repo.createSession({ user_id: u.id, token_hash: tok, expires_at: new Date(Date.now() - 1000).toISOString(), ip: null, ua: "x".repeat(255) });
+    await repo.purgeExpiredAuth(now());
+    expect(await repo.getSessionUser(tok, new Date(0).toISOString())).toBeNull();
+    await repo.createSession({ user_id: u.id, token_hash: sha256(`${run}s2`), expires_at: new Date(Date.now() + 60_000).toISOString(), ip: null, ua: null });
+    await repo.deleteSession(sha256(`${run}s2`));
+    expect(await repo.getSessionUser(sha256(`${run}s2`), now())).toBeNull();
+    await repo.updateUser(u.id, { role: "admin", last_login_at: now() });
+    expect((await repo.getUserById(u.id))?.role).toBe("admin");
+  });
+});
+
+describe("settings / catalog / availability (read-only for live config)", () => {
+  it("settings write + read with a test-only key", async () => {
+    await repo.setSettings({ [`${run}key`]: "valor ñ" });
+    expect((await repo.getSettings())[`${run}key`]).toBe("valor ñ");
+    await repo.setSettings({ [`${run}key`]: "otro" });
+    expect((await repo.getSettings())[`${run}key`]).toBe("otro");
+  });
+  it("catalog maps types (booleans, JSON features, nulls)", async () => {
+    const all = await repo.listProducts();
+    expect(all.length).toBeGreaterThanOrEqual(6);
+    const bundle = (await repo.getProductBySku("book-bundle"))!;
+    expect(bundle).toMatchObject({ is_physical: true, includes_digital: true, includes_session_sku: "svc-wealth-plan", duration_min: 60 });
+    expect(Array.isArray(bundle.features)).toBe(true);
+    expect((await repo.getProductById(bundle.id))?.sku).toBe("book-bundle");
+    expect(await repo.getProductBySku("nope")).toBeNull();
+  });
+  it("availability rules read as HH:MM; blocks create / list / delete", async () => {
+    for (const r of await repo.getAvailabilityRules()) expect(r.start_time).toMatch(/^\d{2}:\d{2}$/);
+    const start = new Date(Date.now() + 400 * 86400_000);
+    const id = await repo.createBlock({ starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 3600_000).toISOString(), reason: `${run}vacaciones` });
+    expect((await repo.listBlocks(start.toISOString(), new Date(start.getTime() + 7200_000).toISOString())).map((b) => b.id)).toContain(id);
+    await repo.deleteBlock(id);
+    expect((await repo.listBlocks(start.toISOString(), new Date(start.getTime() + 7200_000).toISOString())).map((b) => b.id)).not.toContain(id);
+  });
+});
+
+describe("bookings under the lock", () => {
+  it("hold → busy → expire → confirmBookingIfFree (free) / (taken)", async () => {
+    const u = await user("hold");
+    const { id: orderId, product } = await order(u.id);
+    const slot = futureWeekdaySlot(50, "15:00");
+    const ends = new Date(new Date(slot).getTime() + 30 * 60000).toISOString();
+    const held = (await repo.createBookingIfFree({ user_id: u.id, product_id: product.id, order_id: orderId, starts_at: slot, ends_at: ends, status: "pending_payment", goal: "😀 metas", manage_token_hash: sha256(`${run}h`), hold_expires_at: new Date(Date.now() - 1000).toISOString() }, now()))!;
+    // Hold already lapsed: not busy, and the cron sweep reports its order.
+    expect(await repo.listBusyRanges(slot, ends, now())).toEqual([]);
+    expect(await repo.expireHolds(now())).toContain(orderId);
+    expect((await repo.getBooking(held))?.status).toBe("expired");
+    expect((await repo.getBooking(held))?.goal).toBe("😀 metas");
+    // Still free → re-confirmed.
+    expect(await repo.confirmBookingIfFree(held, now())).toBe(true);
+    expect(await repo.confirmBookingIfFree(held, now())).toBe(true); // idempotent
+    // Someone else's confirmed booking on the same slot blocks a second confirm.
+    const u2 = await user("hold2");
+    const { id: o2 } = await order(u2.id);
+    const other = (await repo.createBookingIfFree({ user_id: u2.id, product_id: product.id, order_id: o2, starts_at: slot, ends_at: ends, status: "pending_payment", goal: null, manage_token_hash: sha256(`${run}h2`), hold_expires_at: new Date(Date.now() + 600_000).toISOString() }, now()));
+    expect(other).toBeNull();
+    await repo.updateBooking(held, { status: "cancelled", cancelled_at: now(), cancel_reason: "x" });
+    const third = (await repo.createBookingIfFree({ user_id: u2.id, product_id: product.id, order_id: o2, starts_at: slot, ends_at: ends, status: "confirmed", goal: null, manage_token_hash: sha256(`${run}h3`), hold_expires_at: null }, now()))!;
+    expect(third).toBeGreaterThan(0);
+    await repo.updateBooking(held, { status: "expired" });
+    expect(await repo.confirmBookingIfFree(held, now())).toBe(false);
+    expect((await repo.getBookingByManageHash(sha256(`${run}h3`)))?.id).toBe(third);
+    expect((await repo.listBookings({ user_id: u2.id, statuses: ["confirmed"], desc: true })).map((b) => b.id)).toEqual([third]);
+    expect((await repo.listBookings({ order_id: o2, from: slot, to: ends })).length).toBe(1);
+  });
+  it("blocks also stop a hold", async () => {
+    const u = await user("blk");
+    const { id: orderId, product } = await order(u.id);
+    const slot = futureWeekdaySlot(55, "12:00");
+    const ends = new Date(new Date(slot).getTime() + 30 * 60000).toISOString();
+    await repo.createBlock({ starts_at: slot, ends_at: ends, reason: `${run}bloqueo` });
+    expect(await repo.createBookingIfFree({ user_id: u.id, product_id: product.id, order_id: orderId, starts_at: slot, ends_at: ends, status: "pending_payment", goal: null, manage_token_hash: sha256(`${run}b`), hold_expires_at: null }, now())).toBeNull();
+  });
+});
+
+describe("orders", () => {
+  it("payment refs, patches with quotes, status filters, item batches", async () => {
+    const u = await user("ord");
+    const a = await order(u.id, { physical: true });
+    const b = await order(u.id);
+    await repo.updateOrder(a.id, { stripe_payment_intent: `pi_${run}`, notes: "Nota con 'comillas' y \"dobles\"" });
+    await repo.updateOrder(b.id, { stripe_subscription_id: `sub_${run}` });
+    expect((await repo.getOrderByPaymentRef(`pi_${run}`))?.id).toBe(a.id);
+    expect((await repo.getOrderByPaymentRef(`sub_${run}`))?.id).toBe(b.id);
+    expect(await repo.getOrderByPaymentRef("pi_nope")).toBeNull();
+    const fa = (await repo.getOrder(a.id))!;
+    expect(fa.notes).toBe("Nota con 'comillas' y \"dobles\"");
+    expect(fa.shipping?.street).toBe("Calle 5 de Mayo #3 \"B\"");
+    expect((await repo.getOrderByNumber(a.number))?.id).toBe(a.id);
+    // Unknown patch keys are ignored, never interpolated into SQL.
+    await repo.updateOrder(a.id, { ["status = 'paid', id"]: 1 } as any);
+    expect((await repo.getOrder(a.id))?.status).toBe("pending");
+    expect(await repo.transitionOrder(a.id, ["paid"], { status: "shipped" })).toBe(false);
+    expect((await repo.listOrders({ user_id: u.id, statuses: ["pending"] })).length).toBe(2);
+    expect((await repo.listOrders({ user_id: u.id, status: "paid" })).length).toBe(0);
+    const items = await repo.getOrderItems([a.id, b.id]);
+    expect(items.get(a.id)?.[0].sku).toBe("book-physical");
+    expect((await repo.getOrderItems([])).size).toBe(0);
+  });
+  it("download tokens", async () => {
+    const u = await user("dl");
+    const { id } = await order(u.id);
+    await repo.createDownloadToken({ order_id: id, token_hash: sha256(`${run}dl`), asset_key: "pdf", expires_at: new Date(Date.now() + 60_000).toISOString(), max_downloads: 2 });
+    const t = (await repo.getDownloadToken(sha256(`${run}dl`)))!;
+    await repo.bumpDownload(t.id);
+    expect((await repo.getDownloadToken(sha256(`${run}dl`)))?.download_count).toBe(1);
+  });
+});
+
+describe("marketing + content", () => {
+  it("leads: nurture query respects step, status and dates", async () => {
+    const id = await repo.createLead({ email: email("lead"), first_name: "L", source: "free_chapter", status: "confirmed", confirm_token_hash: null, unsubscribe_token: `${run}u`.slice(0, 32), confirmed_at: new Date(Date.now() - 3 * 86400_000).toISOString(), ip: null });
+    expect((await repo.listLeadsForNurture(0, new Date(Date.now() - 2 * 86400_000).toISOString(), 500)).map((l) => l.id)).toContain(id);
+    expect((await repo.listLeadsForNurture(0, new Date(Date.now() - 4 * 86400_000).toISOString(), 500)).map((l) => l.id)).not.toContain(id);
+    await repo.updateLead(id, { nurture_step: 1, nurture_last_at: now() });
+    expect((await repo.listLeadsForNurture(1, new Date(Date.now() - 2 * 86400_000).toISOString(), 500)).map((l) => l.id)).not.toContain(id);
+    await repo.updateLead(id, { status: "unsubscribed", unsubscribed_at: now() });
+    expect((await repo.getLeadByUnsubscribeToken(`${run}u`.slice(0, 32)))?.status).toBe("unsubscribed");
+    expect((await repo.listLeads(5000)).some((l) => l.id === id)).toBe(true);
+    expect((await repo.getLeadByEmail(email("lead")))?.id).toBe(id);
+  });
+  it("contact + corporate (JSON topics, DATE round-trip)", async () => {
+    const c = await repo.createContactMessage({ name: "Ana", email: email("c"), topic: "libro", message: "Mensaje con emoji 📚", ip: null });
+    expect(await repo.updateContactMessage(c, "archived")).toBe(true);
+    expect(await repo.updateContactMessage(0, "archived")).toBe(false);
+    expect((await repo.listContactMessages(500)).find((m) => m.id === c)?.message).toBe("Mensaje con emoji 📚");
+    const k = await repo.createCorporateRequest({ company: "ACME", contact_name: "L", email: email("k"), employees_range: "500+", format: "multisesion", topics: ["Ahorro", "Inversión"], tentative_date: "2030-02-28", city: "León", ip: null });
+    const got = (await repo.listCorporateRequests(500)).find((m) => m.id === k)!;
+    expect(got).toMatchObject({ topics: ["Ahorro", "Inversión"], tentative_date: "2030-02-28", employees_range: "500+" });
+    expect(await repo.updateCorporateRequest(k, "quoted")).toBe(true);
+  });
+  it("testimonials + blog CRUD, published filters, category filter", async () => {
+    const t = await repo.createTestimonial({ first_name: `${run}Ana`, city: null, quote: "Cita", photo_url: null, permission_confirmed: true, published: true, sort_order: -100 });
+    expect((await repo.listTestimonials(true))[0].id).toBe(t);
+    expect(await repo.updateTestimonial(t, { first_name: `${run}Ana`, city: "Puebla", quote: "Cita 2", photo_url: null, permission_confirmed: false, published: true, sort_order: 0 })).toBe(true);
+    expect((await repo.listTestimonials(true)).some((x) => x.id === t)).toBe(false); // no permission → never public
+    expect(await repo.deleteTestimonial(t)).toBe(true);
+    expect(await repo.deleteTestimonial(t)).toBe(false);
+    const post = { slug: `${run}post`, title: "Título", excerpt: "E", body_md: "x".repeat(70_000), category: "retiro" as const, cover_url: null, cta: "consulta" as const, status: "published" as const, published_at: now() };
+    const id = await repo.createBlogPost(post);
+    expect((await repo.getBlogPostBySlug(post.slug))?.body_md.length).toBe(70_000); // MEDIUMTEXT
+    expect((await repo.listBlogPosts({ publishedOnly: true, category: "retiro", limit: 500 })).some((p) => p.id === id)).toBe(true);
+    expect((await repo.listBlogPosts({ publishedOnly: true, category: "ahorro", limit: 500 })).some((p) => p.id === id)).toBe(false);
+    expect(await repo.updateBlogPost(id, { ...post, status: "draft", published_at: null })).toBe(true);
+    expect((await repo.listBlogPosts({ publishedOnly: true, limit: 500 })).some((p) => p.id === id)).toBe(false);
+    expect(await repo.deleteBlogPost(id)).toBe(true);
+    expect(await repo.getBlogPost(id)).toBeNull();
+  });
+  it("email log + stats + stripe events", async () => {
+    await repo.logEmail({ to_email: email("log"), template: "otp", subject: "x".repeat(400), provider_id: null, status: "dry_run", error: null });
+    const s = await repo.adminStats(new Date(Date.now() - 86400_000).toISOString(), now());
+    for (const v of Object.values(s)) expect(Number.isFinite(v)).toBe(true);
+    expect(await repo.markStripeEvent(`evt_${run}x`, "invoice.paid")).toBe(true);
+    expect(await repo.markStripeEvent(`evt_${run}x`, "invoice.paid")).toBe(false);
+  });
+});
+
+describe("coupons (TiDB)", () => {
+  const code = (n: string) => `${run}${n}`.toUpperCase().replace(/[^A-Z0-9_-]/g, "-").slice(0, 40);
+  it("create / read by code / update / JSON SKUs / dates; delete blocked once redeemed", async () => {
+    const id = await repo.createCoupon({ code: code("c1"), description: "Prueba ñ", discount_type: "fixed", discount_value: 5000, applies_to: "products", product_skus: ["book-digital", "svc-audit"], starts_at: "2030-01-01T06:00:00.000Z", expires_at: "2030-02-01T05:59:59.000Z", max_uses: 2, once_per_customer: true, min_purchase_cents: 1000, active: true });
+    const c = (await repo.getCouponByCode(code("c1")))!;
+    expect(c).toMatchObject({ id, description: "Prueba ñ", product_skus: ["book-digital", "svc-audit"], starts_at: "2030-01-01T06:00:00.000Z", expires_at: "2030-02-01T05:59:59.000Z", once_per_customer: true, uses_count: 0 });
+    expect(await repo.updateCoupon(id, { ...c, active: false, product_skus: [] , applies_to: "all" })).toBe(true);
+    expect((await repo.getCoupon(id))?.active).toBe(false);
+    expect((await repo.listCoupons()).some((x) => x.id === id)).toBe(true);
+    const u = await user("cp");
+    const { id: orderId } = await order(u.id);
+    expect(await repo.redeemCoupon({ coupon_id: id, order_id: orderId, user_id: u.id, discount_cents: 5000 })).toBe(true);
+    expect(await repo.countCouponRedemptions(id, u.id)).toBe(1);
+    expect(await repo.deleteCoupon(id)).toBe("in_use");
+    expect(await repo.deleteCoupon(0)).toBe("not_found");
+  });
+  it("redeem is once per order, even when called concurrently; uses_count matches", async () => {
+    const id = await repo.createCoupon({ code: code("c2"), description: null, discount_type: "percent", discount_value: 10, applies_to: "all", product_skus: [], starts_at: null, expires_at: null, max_uses: null, once_per_customer: false, min_purchase_cents: null, active: true });
+    const u = await user("cp2");
+    const { id: orderId } = await order(u.id);
+    const results = await Promise.all([1, 2, 3].map(() => repo.redeemCoupon({ coupon_id: id, order_id: orderId, user_id: u.id, discount_cents: 100 })));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect((await repo.getCoupon(id))?.uses_count).toBe(1);
+    expect(await repo.countCouponRedemptions(id)).toBe(1);
+  });
+  it("unused coupon deletes and detaches orders that referenced it", async () => {
+    const id = await repo.createCoupon({ code: code("c3"), description: null, discount_type: "percent", discount_value: 10, applies_to: "all", product_skus: [], starts_at: null, expires_at: null, max_uses: null, once_per_customer: false, min_purchase_cents: null, active: true });
+    expect(await repo.deleteCoupon(id)).toBe("ok");
+    expect(await repo.getCoupon(id)).toBeNull();
+  });
+  it("orders keep coupon code + discount", async () => {
+    const u = await user("cp4");
+    const p = (await repo.getProductBySku("book-digital"))!;
+    const oid = await repo.createOrder(
+      { order_number: `SM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`, user_id: u.id, kind: "book", status: "pending", subtotal_cents: 2900, shipping_cents: 0, total_cents: 0, coupon_id: null, coupon_code: "REGALO", discount_cents: 2900, contact_name: "A", contact_email: email("cp4"), contact_phone: null, shipping: null, needs_invoice: false, invoice: null },
+      [{ product_id: p.id, sku: p.sku, name: p.name, unit_price_cents: p.price_cents, quantity: 1 }],
+    );
+    expect(await repo.getOrder(oid)).toMatchObject({ coupon_code: "REGALO", discount_cents: 2900, total_cents: 0 });
+  });
+});

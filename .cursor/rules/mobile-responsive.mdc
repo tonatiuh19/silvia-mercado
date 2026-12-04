@@ -1,0 +1,49 @@
+---
+description: Mandatory mobile responsiveness — no document horizontal scroll on any UI
+alwaysApply: true
+---
+
+# Mobile responsiveness (MANDATORY — no exceptions)
+
+Every public page, sign-in page, customer account (/cuenta) and admin (/admin) shell, form, list, modal, wizard, and new feature **must** work on phones (~320–430px CSS px) and tablets.
+
+## Non-negotiable
+
+1. **No document-level horizontal scrolling** — `html` / `body` / `#root` / page shells stay within the viewport width. Users scroll **vertically only** at the document level.
+2. **Fit the screen** — layouts must not clip primary CTAs, labels, or inputs off-screen at ~320px+.
+3. **No sideways scroll inside containers either** — `npm run audit:mobile` fails on any `overflow-x: auto` region that scrolls. Wrap or stack instead (day chips are a 7-column grid, category pills wrap, tables become card lists). The only exception is the decorative logo marquee (`[data-marquee]`, clipped by its own wrapper). Under 900px the site and both portals use the **bottom tab bar + "Más" bottom sheet**.
+4. **Validate before finishing** — run `npm run audit:mobile` (dev server running) after any UI change: it opens every public, account and admin page at **320px and 375px** and saves screenshots to `mobile-audit/`.
+
+## Implementation standards
+
+- Prefer fluid widths: `%`, `minmax(0, 1fr)`, `clamp()`, `min(100%, …)`
+- Flex/grid children that shrink need `min-width: 0` (and often `max-width: 100%`)
+- Avoid fixed widths / `min-width` larger than the viewport unless inside a contained scroll wrapper
+- Do **not** use `100vw` for full-bleed layout (scrollbar can cause sideways spill) — prefer `width: 100%` / `100%`
+- Toolbars and action rows: `flex-wrap: wrap`; stack full-width buttons under ~640px when needed
+- Tables: use card / list patterns (see admin Pedidos, Citas) — no wide tables
+- Modals/lightboxes: `width: min(100%, …)` + safe-area padding; never wider than the viewport
+- Long emails/URLs/IDs: `overflow-wrap` / truncation inside the card — not page overflow
+- **CSS cascade:** put `@media (max-width: …)` overrides **after** base rules for the same selectors (or use mobile-first `min-width` queries)
+
+## Surfaces in scope
+
+| Surface | Notes |
+|---------|--------|
+| Public site (`SiteLayout`) | Sticky header; phones: bottom tab bar (Inicio, Libro, Agendar, Mi cuenta, Más) + "Más" sheet; WhatsApp button sits above the tab bar |
+| Wizards (`/agendar`, `/libro/comprar`, `/empresas`) | `Stepper` shows "Paso N de M" + progress bar on phones; `.wizard-actions` sticky, one row |
+| Sign-in (`/entrar`, `/admin/entrar`) | Single column; OTP boxes use `minmax(0, 1fr)` so 6 digits fit 320px |
+| Account / admin (`PortalShell`) | Desktop left rail; under 900px top bar + bottom tab bar + bottom-sheet menu; main scrolls vertically only |
+
+## Anti-patterns
+
+- ❌ Shipping desktop-only grids that stay multi-column on phones
+- ❌ Absolute/fixed panels clipped or spilling past the viewport (prefer portaled + fixed positioning measured from the trigger)
+- ❌ Wide `min-width` tables/pre blocks without a scroll wrapper
+- ❌ Relying only on `overflow-x: hidden` on `body` to hide layout bugs — **fix the overflowing child**
+- ❌ “Looks fine on my laptop” without a narrow-viewport check
+
+## Docs
+
+- Keep `DESIGN_SYSTEM.md` → **Mobile** section accurate when patterns change
+- Frontend detail also lives in `.cursor/rules/frontend.mdc` (globs `client/**`)

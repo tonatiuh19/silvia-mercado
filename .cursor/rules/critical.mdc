@@ -1,0 +1,26 @@
+---
+description: Critical Silvia Mercado project rules from AGENTS.md — always apply
+alwaysApply: true
+---
+
+# Critical Rules (NO EXCEPTIONS)
+
+- **npm only** — never pnpm or yarn (no `pnpm-lock.yaml` / `yarn.lock`; they are gitignored)
+- **Schema first**: always check `database/schema.sql` before any SQL; never assume column names
+- **Never edit `database/schema.sql` directly for schema changes** — write a migration in `database/migrations/` first, apply it (`npm run db:migrate`), then regenerate `schema.sql` to match
+- **API monolith**: all runtime API logic stays **inline** in `api/index.ts` (Vercel serverless). Do **not** runtime-import from `shared/` or sibling files — `import type` only. Shared runtime modules break prod with `ERR_MODULE_NOT_FOUND` (`npm run check:api-inline` enforces it)
+- **Redux only for data**: never axios/fetch in components; use `createAsyncThunk` in slices; components only dispatch + select
+- **Fix root causes** — never patch around type errors or bugs
+- **No breaking changes**
+- **Swagger (always with API changes)**: any change to `api/index.ts` routes, request/response shapes, or behavior → **update `api/swagger.yaml` in the same change**
+- **DESIGN_SYSTEM.md (always with UI/brand/email/flow changes)**: any change to visuals, branding, email templates, public pages, or product flows → **update `DESIGN_SYSTEM.md` in the same change**
+- **i18n (always)**: every user-visible string in `client/` MUST use `t('key')` via `useTranslation()` — never hardcode UI copy. Keys live in `client/locales/es/translation.json` (Spanish, es-MX, informal "tú"). Yup messages are i18n keys too. Enforced by `client/locales/i18nKeys.spec.ts` (missing keys fail the build). English can be added later as `locales/en` with the same keys.
+- **Money**: always MXN, stored in centavos (INT). Show prices with `formatMXN` (`$1,997 MXN`). Never show a price without "MXN".
+- **Truthful claims only**: no fake press logos, sales numbers, ratings or testimonials. Testimonials go live only with `permission_confirmed` (enforced by the API).
+- **No long dashes (—) in customer-facing copy**: emails and public pages must not use " — " to join sentences. Use a period or a comma; for title separators use " · ". Enforced by `client/locales/i18nKeys.spec.ts` and `api/helpers.test.ts`.
+- **Tests & local QA: never send real notifications.** `VITEST=true` must never send live Resend email: `notifySandbox()` in `api/index.ts` records dry-runs (`__testGetEmailDryRuns`). Manual QA on the dev server delivers for real unless `NOTIFY_SANDBOX=true` in `.env` — always set it before QA and only use `@example.com` addresses. New outbound channels MUST check `notifySandbox()`.
+- **Test data never reaches real users**: TiDB integration tests (`*.integration.test.ts`, `npm run test:db`) tag fixtures with `@example.com` emails or the `smtest-` prefix and purge them (`api/testDbCleanup.ts`, `npm run test:cleanup-fixtures`). One run at a time (named DB lock in `api/testGlobalSetup.ts`).
+- **Review chat history** before changing code so you do not reintroduce fixed issues
+- Prefer reusable components/utilities when it avoids debt
+- **Mobile (mandatory — see `.cursor/rules/mobile-responsive.mdc`):** public + account + admin UI must fit ~320px+ with **no sideways scrolling anywhere** (page or inner containers). Validate with `npm run audit:mobile` (dev server running) before finishing any UI work.
+- Frontend: clean UX; UI logs via `client/utils/logger.ts`

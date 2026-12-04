@@ -1,164 +1,89 @@
-# Fusion Starter
+# Silvia Mercado · Finanzas Felices — Agent Instructions
 
-A production-ready full-stack React application template with integrated Express server, featuring React Router 6 SPA mode, TypeScript, Vitest, Zod and modern tooling.
+Production site + lightweight business platform for Silvia Mercado (certified financial coach, author of *Finanzas Felices*): book sales, paid consultation booking, free-chapter funnel, blog, customer account and admin. Spanish (es-MX), prices in MXN. Deployed on **Vercel** (static SPA + one serverless function), data in **TiDB Cloud**, email via **Resend**, payments via **Stripe Checkout**.
 
-While the starter comes with a express server, only create endpoint when strictly neccesary, for example to encapsulate logic that must leave in the server, such as private keys handling, or certain DB operations, db...
+## ⚠️ CRITICAL RULES - MUST FOLLOW
 
-## Tech Stack
+- **Always use npm** (never pnpm or yarn)
+- **ALWAYS reference `database/schema.sql` for exact table structure and column names** — never assume
+- **NEVER touch schema.sql directly for schema changes** — add `database/migrations/YYYYMMDD_HHMMSS_*.sql`, run `npm run db:migrate`, then regenerate `schema.sql`
+- **All API logic stays inline in `api/index.ts`** (Vercel serverless). `import type` from `shared/` only — no runtime imports of sibling files (`npm run check:api-inline`)
+- **if any update is made to api/index.ts, ALWAYS update `api/swagger.yaml` in the same change**
+- **if any UI, branding, email, or public-flow change is made, ALWAYS update `DESIGN_SYSTEM.md` in the same change**
+- **NEVER fetch data in components** — all data fetching in Redux slices (`createAsyncThunk` + axios from `client/lib/api.ts`); components only dispatch and select
+- **i18n:** every user-visible string uses `t('key')`; keys live in `client/locales/es/translation.json` (spec-enforced). Never hardcode copy
+- **Mobile (mandatory):** every page, form, wizard and portal works at ~320–430px with **no sideways scrolling anywhere**; phones use the groundwork pattern (top bar + bottom tab bar + "Más" bottom sheet). Run `npm run audit:mobile` before finishing UI work. Full standard: `.cursor/rules/mobile-responsive.mdc`
+- **Truthful content only:** no fake press logos, sales numbers, ratings or testimonials (see `docs/design.md` §5). Testimonials need `permission_confirmed`
+- **No long dashes (—) joining sentences** in customer copy (emails, pages). Use a period, comma, or " · "
+- **Tests & local QA never send real email:** Vitest is always sandboxed (`notifySandbox()`); set `NOTIFY_SANDBOX=true` in `.env` before manual QA and use `@example.com` addresses
+- **Tests are cheap first:** API route tests run on the in-memory repo + fake Stripe; UI specs use the mock HTTP layer; only SQL wiring goes to TiDB (`npm run test:db`). Full rule: `.cursor/rules/testing.mdc`
+- **UI logs** via `client/utils/logger.ts` only
+- **Fix root causes**, avoid breaking changes, prefer reusable components, review chat history before changing code
+- **NO EXCEPTIONS to these rules**
 
-- **Frontend**: React 18 + React Router 6 (spa) + TypeScript + Vite + TailwindCSS 3
-- **Backend**: Express server integrated with Vite dev server
-- **Testing**: Vitest
-- **UI**: Radix UI + TailwindCSS 3 + Lucide React icons
+## Tech stack
 
-## Project Structure
+- **Frontend:** React 18 + React Router 7 (SPA) + TypeScript + Vite 8 + Tailwind 4 (config in `tailwind.config.ts`) + Framer Motion + lucide-react
+- **State / forms:** Redux Toolkit (slices in `client/store/slices`), Formik + Yup (`client/lib/validation.ts`)
+- **SEO:** `client/seo/pages.ts` is the single registry (titles, descriptions, OG images, JSON-LD, sitemap priority). Public pages render `<PageMeta path="/x" />`; private ones `noIndex`. `npm run build` prerenders every public page (`client/entry-server.tsx` + `scripts/prerender.ts`, needs DB_* at build time) so crawlers and WhatsApp/FB previews get real HTML; head tags carry `data-seo` and are removed when the SPA boots. Blog index/posts and `/sitemap.xml` are server-rendered by `api/index.ts` (`SEO_SITEMAP` must match the registry). Admin edits to prices/settings/testimonials call `VERCEL_DEPLOY_HOOK_URL` to rebuild. Guarded by `client/seo/seo.spec.tsx` + `api/seo.test.ts` (title 25–65 / description 70–160 chars, `vercel.json` routing).
+- **Próximamente lock:** `COMING_SOON=true` locks every URL. `middleware.ts` (Vercel edge) rewrites pages to `/api/coming-soon/page` (503 + Retry-After + noindex, `dist/proximamente.html`) and answers locked APIs with 503 `errors.comingSoon`; `comingSoonGuard` in `api/index.ts` enforces the same rules (inline twin of `shared/comingSoon.ts`, parity tested in `api/comingSoon.test.ts`). Tap the SM monogram 5× → `COMING_SOON_PASSWORD` → signed 30-day `sm_preview` cookie (rotating the password revokes all). Allowlist: assets, icons, robots, `/api/{health,webhooks,cron,coming-soon}`, lead confirm/unsubscribe links. The page is purely aesthetic (no forms); nurture emails are paused while locked.
+- **Backend:** Express 5 monolith in `api/index.ts` → Vercel function (`vercel.json`); in dev Vite proxies `/api` to it on :8081
+- **DB:** TiDB Cloud Serverless (MySQL 8), `mysql2` pool; data access through the `Repo` interface
+- **Email:** Resend (`RESEND_API_KEY`, `SMTP_FROM`), branded HTML templates in `api/index.ts` (`emailLayout`, `tpl*`)
+- **Payments:** Stripe in MXN, embedded in the wizard (`client/components/wizard/PaymentStep.tsx`): split card Elements + OXXO tab for books (PaymentIntent, `allowed_payment_method_types`), card only for consultations, Coaching VIP as a monthly Subscription. Card data never touches our servers. The Stripe key in `.env` is a sandbox shared with other projects: never change its payment-method configuration
+- **Auth:** passwordless — 6-digit email OTP → HttpOnly session cookie (`sm_customer_sid`, `sm_admin_sid`). Admin access = `ADMIN_EMAILS`
+- **Testing:** Vitest projects `node` (API) + `jsdom` (UI), supertest, Testing Library, Playwright (mobile audit)
+
+## Project structure
 
 ```
-client/                   # React SPA frontend
-├── pages/                # Route components (Index.tsx = home)
-├── components/ui/        # Pre-built UI component library
-├── App.tsx                # App entry point and with SPA routing setup
-└── global.css            # TailwindCSS 3 theming and global styles
-
-server/                   # Express API backend
-├── index.ts              # Main server setup (express config + routes)
-└── routes/               # API handlers
-
-shared/                   # Types used by both client & server
-└── api.ts                # Example of how to share api interfaces
+api/
+  index.ts                 # The whole API (Express app, Repo, emails, Stripe, cron)
+  swagger.yaml             # API contract — update with every API change
+  testMemoryRepo.ts        # In-memory Repo for fast route tests
+  testHelpers.ts           # setupTestApp(), signIn(), fake Stripe
+  *.test.ts                # Unit + route tests (fast, mocked)
+  *.integration.test.ts    # TiDB tests (DB_TESTS=1)
+  testDbCleanup.ts / testGlobalSetup.ts
+client/
+  main.tsx · App.tsx       # Entry + routes (lazy pages)
+  components/site/         # SiteLayout (header, tab bar, sheet, footer), primitives, cards, LeadForm
+  components/wizard/       # Stepper, SlotPicker, CheckoutWizard
+  components/portal/       # PortalShell, AuthCard, OtpCodeInput
+  pages/                   # Public pages; pages/cuenta (customer), pages/admin
+  store/                   # Redux store + slices
+  lib/                     # api (axios), format, validation, markdown, cn
+  locales/es/translation.json
+  test/                    # setup, renderApp, mockApi
+database/schema.sql · database/migrations/
+docs/design.md             # Product brief (copy, pricing, requirements)
+scripts/                   # deploy-prod, apply-migrations, mobile-audit, images, cleanup
+shared/api.ts              # Types shared by client + API
+public/images/             # Optimized photos + client logos (npm run images:build)
 ```
 
-## Key Features
-
-## SPA Routing System
-
-The routing system is powered by React Router 6:
-
-- `client/pages/Index.tsx` represents the home page.
-- Routes are defined in `client/App.tsx` using the `react-router-dom` import
-- Route files are located in the `client/pages/` directory
-
-For example, routes can be defined with:
-
-```typescript
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-
-<Routes>
-  <Route path="/" element={<Index />} />
-  {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-  <Route path="*" element={<NotFound />} />
-</Routes>;
-```
-
-### Styling System
-
-- **Primary**: TailwindCSS 3 utility classes
-- **Theme and design tokens**: Configure in `client/global.css` 
-- **UI components**: Pre-built library in `client/components/ui/`
-- **Utility**: `cn()` function combines `clsx` + `tailwind-merge` for conditional classes
-
-```typescript
-// cn utility usage
-className={cn(
-  "base-classes",
-  { "conditional-class": condition },
-  props.className  // User overrides
-)}
-```
-
-### Express Server Integration
-
-- **Development**: Single port (8080) for both frontend/backend
-- **Hot reload**: Both client and server code
-- **API endpoints**: Prefixed with `/api/`
-
-#### Example API Routes
-- `GET /api/ping` - Simple ping api
-- `GET /api/demo` - Demo endpoint  
-
-### Shared Types
-Import consistent types in both client and server:
-```typescript
-import { DemoResponse } from '@shared/api';
-```
-
-Path aliases:
-- `@shared/*` - Shared folder
-- `@/*` - Client folder
-
-## Development Commands
+## Commands
 
 ```bash
-npm run dev        # Start dev server (client + server)
-npm run build      # Production build
-npm run start      # Start production server
-npm run typecheck  # TypeScript validation
-npm test          # Run Vitest tests
+npm run dev               # Vite :8080 + API :8081 (set NOTIFY_SANDBOX=true in .env for QA)
+npm run build             # Production build → dist/
+npm run typecheck         # tsc
+npm test                  # Fast suite: API (memory repo, fake Stripe) + UI specs
+npm run test:db           # Slow lane: + TiDB (every repo method) + Stripe test-mode API (purges / cancels its fixtures)
+npm run test:coverage     # Fast lane with coverage thresholds (85% lines / 78% branches)
+npm run audit:mobile      # 320/375px sideways-scroll audit (dev server running)
+npm run db:migrate        # Apply pending migrations to TiDB
+npm run deploy:prod       # Git check → inline check → typecheck → build → tests → env check → vercel --prod → version tag
+npm run test:cleanup-fixtures [-- --dry-run]
+npm run images:build      # Rebuild public/images from the raw photos (SRC=…)
+npm run stripe:listen     # Local webhooks: forwards Stripe events to :8080 and writes the dev secret to .env
+npm run stripe:webhook    # Create the deployed webhook endpoint (secret → .env.production.local)
 ```
 
-## Adding Features
+## Environment
 
-### Add new colors to the theme
+See `.env.example`. Production needs (checked by the deploy script): `DB_*`, `RESEND_API_KEY`, `SMTP_FROM`, `JWT_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`, `CRON_SECRET`, `ADMIN_EMAILS`, `VITE_PUBLIC_SITE_URL`.
 
-Open `client/global.css` and `tailwind.config.ts` and add new tailwind colors.
-
-### New API Route
-1. **Optional**: Create a shared interface in `shared/api.ts`:
-```typescript
-export interface MyRouteResponse {
-  message: string;
-  // Add other response properties here
-}
-```
-
-2. Create a new route handler in `server/routes/my-route.ts`:
-```typescript
-import { RequestHandler } from "express";
-import { MyRouteResponse } from "@shared/api"; // Optional: for type safety
-
-export const handleMyRoute: RequestHandler = (req, res) => {
-  const response: MyRouteResponse = {
-    message: 'Hello from my endpoint!'
-  };
-  res.json(response);
-};
-```
-
-3. Register the route in `server/index.ts`:
-```typescript
-import { handleMyRoute } from "./routes/my-route";
-
-// Add to the createServer function:
-app.get("/api/my-endpoint", handleMyRoute);
-```
-
-4. Use in React components with type safety:
-```typescript
-import { MyRouteResponse } from '@shared/api'; // Optional: for type safety
-
-const response = await fetch('/api/my-endpoint');
-const data: MyRouteResponse = await response.json();
-```
-
-### New Page Route
-1. Create component in `client/pages/MyPage.tsx`
-2. Add route in `client/App.tsx`:
-```typescript
-<Route path="/my-page" element={<MyPage />} />
-```
-
-## Production Deployment
-
-- **Standard**: `npm run build` + `npm start`
-- **Docker**: Dockerfile included
-- **Binary**: Self-contained executables (Linux, macOS, Windows)
-- Express serves the built React SPA with fallback routing support
-
-## Architecture Notes
-
-- Single-port development with Vite + Express integration
-- TypeScript throughout (client, server, shared)
-- Full hot reload for rapid development
-- Production-ready with multiple deployment options
-- Comprehensive UI component library included
-- Type-safe API communication via shared interfaces
+### Database cost (TiDB bills per request unit)
+- Settings are cached 30 s per instance (`readSettings`); every write calls `forgetSettings()`
+- Crons: `/api/cron/booking-reminders` hourly (:30) and `/api/cron/daily` (15:00 UTC). Each exits cheaply when there's nothing to do

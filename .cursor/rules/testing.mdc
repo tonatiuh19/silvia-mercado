@@ -1,0 +1,61 @@
+---
+description: Fast, cheap tests — mocks by default, TiDB only for what only a database can prove
+globs: api/**/*.test.ts, client/**/*.spec.ts, client/**/*.spec.tsx
+alwaysApply: false
+---
+
+# Testing: fast and cheap first
+
+`npm test` must stay fast (seconds) because `npm run deploy:prod` runs it on every deploy. It never touches the network.
+
+## 1. Which kind of test
+
+| What you're checking | Test type | Where |
+|---|---|---|
+| Pure rules: money, time zones, slots, validators, state machines, ICS, email templates | **Unit test**, no app | `api/helpers.test.ts`, `client/lib/*.spec.ts` |
+| API routes end to end (auth, checkout, bookings, admin, leads) | **Route test** with `supertest` on the **in-memory repo** + fake Stripe | `api/<topic>.test.ts` via `setupTestApp()` (`api/testHelpers.ts`) |
+| UI behaviour (wizards, forms, OTP, shells) | **Component spec** with the real store + Redux thunks on a **mock HTTP layer** | `client/**/*.spec.tsx` via `renderApp()` + `mockApi()` (`client/test/`) |
+| SQL mapping, FKs / cascades, the booking lock, atomic transitions | **Integration test** on the shared TiDB | `api/*.integration.test.ts`, only with `DB_TESTS=1` (`npm run test:db`). `sqlRepo.integration.test.ts` runs **every** repo method |
+| Real Stripe gateway (PaymentIntents, OXXO options, subscriptions, cancel) | **Integration test** on Stripe **test mode** | `api/stripe.integration.test.ts` (slow lane; refuses live keys; cancels what it creates) |
+| Webhook signature + event mapping | **Unit test** with payloads signed by Stripe's SDK | `api/stripeGateway.test.ts` (offline) |
+| Live email path (Resend payload, sender, attachments, failures) | **Unit test** with Resend mocked and the sandbox off inside the test | `api/emailDelivery.test.ts` |
+| Every route renders | **Smoke spec** through `AppRoutes` | `client/App.spec.tsx` (add new routes there) |
+
+- Export pure helpers from `api/index.ts` and unit test every case there. Route tests check one legal + one illegal path.
+- Before adding an integration case, ask: "would this fail with the memory repo?" If no, it's a route test.
+
+## 2. Always fake outside services
+
+- Email: `notifySandbox()` dry-runs (`__testGetEmailDryRuns`, `lastEmailTo`); simulate a Resend outage with `__testFailNextEmails(n)`. Read OTP codes from the dry-run subject.
+- Data: `__testSetRepo(createMemoryRepo())` — the memory repo mirrors `createSqlRepo` (filters, ordering, slot conflicts, atomic `transitionOrder`). **Every new Repo method needs both implementations.**
+- Payments: `__testSetPayments(createFakePayments())` — `pay(ref)`, `setStatus(ref, "processing")`, `failNext`, `webhook({ id, type, ref })` (signature `"valid-signature"`), `canceled[]`. Helpers: `lastPaymentRef(repo)`, `confirmUrl(repo, ref)`.
+- UI HTTP: `mockApi({ "POST /checkout": (body) => ({ status: 201, data }) })` records every call; `window.location.assign` is stubbed for the Stripe redirect.
+- New outside service → add a `__testSet<Name>` seam in `api/index.ts` and fake it.
+
+## 2b. Edge cases are not optional
+
+`api/edgeCases.test.ts` is the home for races (webhook vs confirm vs cancel vs cron), expired / abused links, outages,
+malformed input and every admin 404 / validation branch. A new endpoint ships with: happy path, auth boundary
+(signed out, wrong role, someone else's record), validation failures, not-found, and its race if it touches money or slots.
+
+## 3. TiDB integration tests
+
+- Fixtures carry a test signature: `@example.com` / `@example.test` emails or the `smtest-<ts>-` prefix (`TEST_PREFIX`). Never create a fixture `purgeTestLeftovers` can't recognize; extend `api/testDbCleanup.ts` when a suite writes a new kind of row.
+- Per-file `afterAll` purges **only its own run prefix** (`purgeTestLeftovers(pool, { prefix: run })`) — a global purge from one file would delete fixtures another file is still using. The global sweep lives in `api/testGlobalSetup.ts`.
+- `api/testGlobalSetup.ts` takes a named lock (one run at a time), sweeps leftovers before, and fails the run if fixtures survive.
+- `npm run deploy:prod -- --with-db-tests` runs them and purges on pass, fail or Ctrl+C.
+
+## 4. Guards that run with every `npm test`
+
+- `api/checkApiInline.test.ts` — no relative runtime imports in `api/index.ts`
+- `client/locales/i18nKeys.spec.ts` — every `t("…")` key and every API error key exists in `es/translation.json`; no " — " in copy
+- `client/store/storeBoot.spec.ts` — the store boots (catches duplicate reducer cases)
+
+## 5. Coverage
+
+`npm run test:coverage` (fast lane) fails under 85% lines / 78% branches / 78% functions. With the slow lane, `api/index.ts` is ~96% lines. Don't lower the thresholds; add tests.
+
+## 6. Running
+
+- While developing: `npx vitest run api/<file>` or `npx vitest run client/<file>`; `npm run typecheck`
+- Before finishing UI work: `npm run audit:mobile` (dev server running)

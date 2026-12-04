@@ -1,27 +1,23 @@
-import { useLocation } from "react-router-dom";
 import { useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import PageMeta from "@/components/PageMeta";
+import { btnPrimary } from "@/components/site/primitives";
+import { logger } from "@/utils/logger";
 
-const NotFound = () => {
-  const location = useLocation();
-
-  useEffect(() => {
-    console.error(
-      "404 Error: User attempted to access non-existent route:",
-      location.pathname,
-    );
-  }, [location.pathname]);
-
+export default function NotFound() {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  useEffect(() => logger.warn("router", "404", pathname), [pathname]);
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100">
-      <div className="text-center">
-        <h1 className="text-4xl font-bold mb-4">404</h1>
-        <p className="text-xl text-gray-600 mb-4">Oops! Page not found</p>
-        <a href="/" className="text-blue-500 hover:text-blue-700 underline">
-          Return to Home
-        </a>
-      </div>
-    </div>
+    <section className="px-4 py-28 text-center">
+      <PageMeta title={t("meta.notFound.title")} description={t("meta.notFound.description")} noIndex />
+      <p className="font-display text-7xl font-bold text-pink">404</p>
+      <h1 className="mt-4 font-display text-3xl font-semibold text-navy-950">{t("notFound.title")}</h1>
+      <p className="mx-auto mt-2 max-w-md text-slate-600">{t("notFound.text")}</p>
+      <Link to="/" className={`${btnPrimary} mt-8`}>
+        {t("common.goHome")}
+      </Link>
+    </section>
   );
-};
-
-export default NotFound;
+}

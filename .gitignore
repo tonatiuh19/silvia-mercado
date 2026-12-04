@@ -7,21 +7,50 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies (npm only: never commit pnpm / yarn lockfiles)
 node_modules
+pnpm-lock.yaml
+yarn.lock
+
+# Build output
 dist
 dist-ssr
-deploy
 *.local
+
+# Environment variables (keep .env.example tracked; negation must come last)
+.env
+.env.*
+.env*.local
+!.env.example
 
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
+Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
 
+# Vercel
+.vercel
+
+# Builder / Netlify leftovers (this project deploys to Vercel only)
+.builder
+.netlify
+
+# Raw image sources (optimized copies live in public/images)
+assets-src
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Test output / caches
+coverage
 .config/
+
+# Mobile audit screenshots
+mobile-audit

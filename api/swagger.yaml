@@ -1,0 +1,669 @@
+openapi: 3.1.0
+info:
+  title: Silvia Mercado · Finanzas Felices API
+  version: 1.0.0
+  description: |
+    Single Vercel serverless function (`api/index.ts`). JSON only: every POST/PUT/PATCH/DELETE must send
+    `Content-Type: application/json` (415 otherwise; the Stripe webhook is the exception).
+    Errors are `{ "error": "<i18n key>" }` (`errors.*` / `validation.*`, translated by the client).
+    Money is in centavos MXN. Times are ISO 8601 UTC; scheduling uses America/Mexico_City.
+    Auth: passwordless email OTP → HttpOnly cookie `sm_customer_sid` (30 days) or `sm_admin_sid` (7 days).
+servers:
+  - url: https://silviamercadofinanzas.com
+  - url: http://localhost:8080
+tags:
+  - name: Public
+  - name: Auth
+  - name: Leads & forms
+  - name: Checkout
+  - name: Bookings
+  - name: Account
+  - name: Admin
+  - name: Cron & webhooks
+
+components:
+  securitySchemes:
+    customer: { type: apiKey, in: cookie, name: sm_customer_sid }
+    admin: { type: apiKey, in: cookie, name: sm_admin_sid }
+    cron: { type: http, scheme: bearer, description: "Bearer $CRON_SECRET (Vercel Cron)" }
+  schemas:
+    Error:
+      type: object
+      properties: { error: { type: string, example: validation.email } }
+    AuthUser:
+      type: object
+      properties:
+        id: { type: integer }
+        email: { type: string }
+        first_name: { type: [string, "null"] }
+        last_name: { type: [string, "null"] }
+        phone: { type: [string, "null"], example: "+525512345678" }
+        role: { type: string, enum: [customer, admin] }
+    Product:
+      type: object
+      properties:
+        id: { type: integer }
+        sku: { type: string, example: svc-wealth-plan }
+        kind: { type: string, enum: [book, service] }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        price_cents: { type: integer, example: 59700 }
+        compare_at_cents: { type: [integer, "null"] }
+        billing: { type: string, enum: [one_time, monthly] }
+        duration_min: { type: [integer, "null"] }
+        is_physical: { type: boolean }
+        includes_digital: { type: boolean }
+        includes_session_sku: { type: [string, "null"], description: "Bundle: consultation included (needs a slot at checkout)" }
+        features: { type: array, items: { type: string } }
+        popular: { type: boolean }
+        active: { type: boolean }
+        sort_order: { type: integer }
+    Testimonial:
+      type: object
+      properties:
+        id: { type: integer }
+        first_name: { type: string }
+        city: { type: [string, "null"] }
+        quote: { type: string }
+        photo_url: { type: [string, "null"] }
+        permission_confirmed: { type: boolean }
+        published: { type: boolean }
+        sort_order: { type: integer }
+    PublicSettings:
+      type: object
+      properties:
+        whatsapp_number: { type: string, example: "5215512345678" }
+        contact_email: { type: string }
+        social_instagram: { type: string }
+        social_facebook: { type: string }
+        social_linkedin: { type: string }
+        social_youtube: { type: string }
+        social_tiktok: { type: string }
+    BlogPost:
+      type: object
+      properties:
+        id: { type: integer }
+        slug: { type: string }
+        title: { type: string }
+        excerpt: { type: string }
+        body_md: { type: string, description: "Markdown subset (##, ###, **, *, lists, >, ---, [text](https://…))" }
+        category: { type: string, enum: [ahorro, inversion, deudas, retiro, habitos] }
+        cover_url: { type: [string, "null"] }
+        cta: { type: string, enum: [libro, consulta, capitulo] }
+        status: { type: string, enum: [draft, published] }
+        published_at: { type: [string, "null"], format: date-time }
+        updated_at: { type: string, format: date-time }
+    AvailabilityResponse:
+      type: object
+      properties:
+        timezone: { type: string, const: America/Mexico_City }
+        duration_min: { type: integer }
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date, description: Local date }
+              slots: { type: array, items: { type: string, format: date-time } }
+    Booking:
+      type: object
+      properties:
+        id: { type: integer }
+        product_name: { type: string }
+        order_id: { type: [integer, "null"] }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        status: { type: string, enum: [pending_payment, confirmed, completed, cancelled, no_show, expired] }
+        goal: { type: [string, "null"] }
+        meeting_url: { type: [string, "null"], description: Only when confirmed }
+        reschedule_count: { type: integer }
+        customer_name: { type: string }
+        customer_email: { type: string }
+        customer_phone: { type: [string, "null"] }
+    ShippingAddress:
+      type: object
+      required: [street, ext_number, neighborhood, city, state, postal_code]
+      properties:
+        street: { type: string }
+        ext_number: { type: string }
+        int_number: { type: string }
+        neighborhood: { type: string }
+        city: { type: string }
+        state: { type: string }
+        postal_code: { type: string, pattern: "^\\d{5}$" }
+        references: { type: string }
+    InvoiceRequest:
+      type: object
+      required: [rfc, legal_name, tax_regime, postal_code, cfdi_use]
+      properties:
+        rfc: { type: string, example: GOMT800101AB1 }
+        legal_name: { type: string }
+        tax_regime: { type: string, example: "612", description: SAT c_RegimenFiscal }
+        postal_code: { type: string, pattern: "^\\d{5}$" }
+        cfdi_use: { type: string, example: G03, description: SAT c_UsoCFDI }
+    Order:
+      type: object
+      properties:
+        id: { type: integer }
+        order_number: { type: string, example: SM-7K2Q9F }
+        kind: { type: string, enum: [book, service] }
+        status: { type: string, enum: [pending, paid, fulfilled, shipped, cancelled, refunded, expired] }
+        currency: { type: string, const: MXN }
+        total_cents: { type: integer }
+        contact_name: { type: string }
+        contact_email: { type: string }
+        contact_phone: { type: [string, "null"] }
+        shipping: { oneOf: [{ $ref: "#/components/schemas/ShippingAddress" }, { type: "null" }] }
+        carrier: { type: [string, "null"] }
+        tracking_number: { type: [string, "null"] }
+        needs_invoice: { type: boolean }
+        invoice: { oneOf: [{ $ref: "#/components/schemas/InvoiceRequest" }, { type: "null" }] }
+        invoice_sent_at: { type: [string, "null"], format: date-time }
+        payment_method: { type: [string, "null"] }
+        paid_at: { type: [string, "null"], format: date-time }
+        notes: { type: [string, "null"] }
+        items:
+          type: array
+          items: { type: object, properties: { sku: { type: string }, name: { type: string }, unit_price_cents: { type: integer }, quantity: { type: integer } } }
+        booking: { oneOf: [{ $ref: "#/components/schemas/Booking" }, { type: "null" }] }
+        downloads:
+          type: array
+          description: Digital formats unlocked by a paid order (available = file configured in settings)
+          items: { type: object, properties: { format: { type: string, enum: [pdf, epub, mobi] }, available: { type: boolean } } }
+        created_at: { type: string, format: date-time }
+    CheckoutRequest:
+      type: object
+      required: [sku, contact, accept_terms]
+      properties:
+        sku: { type: string }
+        contact:
+          type: object
+          required: [first_name, last_name, phone]
+          properties: { first_name: { type: string }, last_name: { type: string }, phone: { type: string, description: "10-digit Mexican number (+52 accepted)" } }
+        shipping: { $ref: "#/components/schemas/ShippingAddress" }
+        needs_invoice: { type: boolean }
+        invoice: { $ref: "#/components/schemas/InvoiceRequest" }
+        starts_at: { type: string, format: date-time, description: Required for services and the bundle; must be an available slot }
+        goal: { type: string, maxLength: 1000 }
+        marketing_opt_in: { type: boolean }
+        accept_terms: { type: boolean, const: true }
+
+paths:
+  /api/health:
+    get:
+      tags: [Public]
+      summary: Health check
+      responses: { "200": { description: OK } }
+
+  /api/public/site:
+    get:
+      tags: [Public]
+      summary: Active products, published testimonials, public settings (cached 60 s / 300 s at the edge)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  products: { type: array, items: { $ref: "#/components/schemas/Product" } }
+                  testimonials: { type: array, items: { $ref: "#/components/schemas/Testimonial" } }
+                  settings: { $ref: "#/components/schemas/PublicSettings" }
+
+  /api/public/blog:
+    get:
+      tags: [Public]
+      summary: Published posts (summaries, no body)
+      parameters: [{ name: category, in: query, schema: { type: string, enum: [ahorro, inversion, deudas, retiro, habitos] } }]
+      responses: { "200": { description: "{ posts: BlogPost[] }" } }
+  /api/public/blog/{slug}:
+    get:
+      tags: [Public]
+      summary: One published post
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: "{ post: BlogPost }" }, "404": { description: errors.notFound } }
+  /api/coming-soon/status:
+    get:
+      tags: [Public]
+      summary: Próximamente lock state for this browser
+      responses: { "200": { description: "{ enabled, unlocked }" } }
+
+  /api/coming-soon/page:
+    get:
+      tags: [Public]
+      summary: Teaser page (edge middleware rewrites every locked URL here); 503 + Retry-After + noindex
+      responses: { "302": { description: Lock is off → home }, "503": { description: text/html } }
+
+  /api/coming-soon/unlock:
+    post:
+      tags: [Public]
+      summary: Exchange COMING_SOON_PASSWORD for a signed 30-day sm_preview cookie (10 tries / 15 min / IP)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { password: { type: string } } } } } }
+      responses: { "200": { description: Cookie set }, "401": { description: errors.previewPassword }, "429": { description: Rate limited }, "503": { description: errors.previewNotConfigured } }
+
+  /api/coming-soon/lock:
+    post:
+      tags: [Public]
+      summary: Clear the preview cookie
+      responses: { "200": { description: ok } }
+
+  /sitemap.xml:
+    get:
+      tags: [Public]
+      summary: Image sitemap (registry pages + published posts, with lastmod)
+      responses: { "200": { description: application/xml } }
+
+  /blog:
+    get:
+      tags: [Public]
+      summary: Server-rendered blog index (HTML for crawlers; the SPA boots over it)
+      parameters:
+        - { name: categoria, in: query, required: false, schema: { type: string } }
+      responses: { "200": { description: text/html } }
+
+  /blog/{slug}:
+    get:
+      tags: [Public]
+      summary: Server-rendered blog post with Article JSON-LD
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses: { "200": { description: text/html }, "404": { description: Missing or draft post (noindex) } }
+
+  /api/availability:
+    get:
+      tags: [Bookings]
+      summary: Bookable slots for a service or the bundle's session
+      description: 30-minute grid inside the weekly rules, minus blocks and busy bookings (confirmed or held), respecting booking_min_notice_hours / booking_max_days_ahead.
+      parameters:
+        - { name: sku, in: query, required: true, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date }, description: Local start date (default today) }
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 31, default: 14 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AvailabilityResponse" } } } }
+        "400": { description: errors.noScheduling }
+        "404": { description: errors.productNotFound }
+
+  /api/auth/otp/request:
+    post:
+      tags: [Auth]
+      summary: Email a 6-digit code (creates the customer account on first use)
+      description: |
+        Rate limits: 20 requests / 15 min per IP, 5 codes / 15 min per user (429 errors.tooManyCodes). Codes expire in 10 min.
+        actor=admin only sends to ADMIN_EMAILS or existing admins; unknown emails get the same 200 without a code.
+        Honeypot `website` filled → 200, nothing happens.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, actor]
+              properties: { email: { type: string }, actor: { type: string, enum: [customer, admin] }, first_name: { type: string }, last_name: { type: string }, phone: { type: string }, website: { type: string } }
+      responses: { "200": { description: "{ sent: true }" }, "400": { description: validation.email }, "429": { description: errors.tooManyCodes }, "502": { description: errors.otpSendFailed } }
+  /api/auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Verify the code → sets the session cookie
+      description: 5 wrong attempts lock the code (429 errors.otpLocked). Codes are single use.
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [email, code, actor], properties: { email: { type: string }, code: { type: string, pattern: "^\\d{6}$" }, actor: { type: string, enum: [customer, admin] } } }
+      responses:
+        "200": { description: "{ user: AuthUser } + Set-Cookie" }
+        "400": { description: validation.otpInvalid | validation.otpExpired }
+        "429": { description: errors.otpLocked }
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      parameters: [{ name: actor, in: query, schema: { type: string, enum: [customer, admin] } }]
+      responses: { "200": { description: "{ user: AuthUser }" }, "401": { description: errors.unauthorized } }
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { actor: { type: string, enum: [customer, admin] } } } } } }
+      responses: { "200": { description: Session deleted, cookie cleared } }
+
+  /api/leads:
+    post:
+      tags: [Leads & forms]
+      summary: Free chapter / newsletter signup (double opt-in)
+      description: New or pending → confirmation email (status pending). Already confirmed → chapter re-sent (status confirmed).
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [email, source], properties: { email: { type: string }, first_name: { type: string }, source: { type: string, enum: [free_chapter, newsletter] }, website: { type: string } } }
+      responses: { "202": { description: "{ status: pending | confirmed }" }, "400": { description: validation.email } }
+  /api/leads/confirm:
+    get:
+      tags: [Leads & forms]
+      summary: Confirmation link → sends the chapter, redirects to /confirmacion?estado=ok|invalido
+      parameters: [{ name: token, in: query, required: true, schema: { type: string } }]
+      responses: { "302": { description: Redirect } }
+  /api/leads/unsubscribe:
+    get:
+      tags: [Leads & forms]
+      summary: Unsubscribe link (every marketing email) → /confirmacion?estado=baja
+      parameters: [{ name: token, in: query, required: true, schema: { type: string } }]
+      responses: { "302": { description: Redirect } }
+  /api/contact:
+    post:
+      tags: [Leads & forms]
+      summary: Contact form (auto-reply + admin notice)
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [name, email, topic, message], properties: { name: { type: string }, email: { type: string }, phone: { type: string }, topic: { type: string, enum: [consulta, libro, empresas, otro] }, message: { type: string, minLength: 10 }, website: { type: string } } }
+      responses: { "201": { description: "{ ok: true, id }" }, "400": { description: validation.* } }
+  /api/corporate:
+    post:
+      tags: [Leads & forms]
+      summary: Corporate quote request (auto-reply + admin notice)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company, contact_name, email, employees_range, format, city]
+              properties:
+                company: { type: string }
+                contact_name: { type: string }
+                email: { type: string }
+                phone: { type: string }
+                employees_range: { type: string, enum: ["1-50", "51-200", "201-500", "500+"] }
+                format: { type: string, enum: [presencial, en_linea, platica, multisesion] }
+                topics: { type: array, items: { type: string }, maxItems: 10 }
+                tentative_date: { type: string, format: date }
+                city: { type: string }
+                message: { type: string }
+                website: { type: string }
+      responses: { "201": { description: "{ ok: true, id }" }, "400": { description: validation.* } }
+
+  /api/checkout:
+    post:
+      tags: [Checkout]
+      security: [{ customer: [] }]
+      summary: Create a pending order (+ held booking) and the Stripe payment for the embedded card form
+      description: |
+        Physical editions need `shipping`; services and the bundle need an available `starts_at` (held 30 min; the hourly cron
+        cancels the unpaid PaymentIntent when the hold lapses). Books: PaymentIntent with card + OXXO (3-day voucher).
+        Consultations: card only. Coaching VIP: monthly Subscription (default_incomplete; the client confirms the first invoice).
+        The client mounts Stripe card Elements with `client_secret` (`confirmCardPayment` / `confirmOxxoPayment`); card data never reaches this API.
+        Updates the customer's name/phone; `marketing_opt_in` adds a confirmed lead. Stripe failure → 502, the slot is released.
+        `coupon_code` is re-validated (same rules as /api/checkout/coupon). A $0 total skips Stripe: the order is fulfilled
+        immediately (`free: true`, payment_method "coupon"). Coupon uses are counted when the order is paid.
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/CheckoutRequest" } } } }
+      responses:
+        "201":
+          description: Order + payment ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order_number: { type: string }
+                  free: { type: boolean, description: "100% coupon: already fulfilled, no payment step" }
+                  client_secret: { type: string, description: PaymentIntent client secret (for subscriptions, the first invoice's) }
+                  publishable_key: { type: string }
+                  amount_cents: { type: integer }
+                  methods: { type: array, items: { type: string, enum: [card, oxxo] } }
+                  hold_expires_at: { type: [string, "null"], format: date-time }
+        "400": { description: "validation.acceptTerms | nameRequired | phone | shippingRequired | postalCode | rfc | taxRegime | cfdiUse | slotRequired" }
+        "401": { description: errors.unauthorized }
+        "404": { description: errors.productNotFound }
+        "409": { description: errors.slotTaken }
+        "502": { description: errors.paymentsUnavailable (Stripe error; slot released) }
+        "503": { description: errors.paymentsUnavailable (not configured) }
+  /api/checkout/confirm:
+    get:
+      tags: [Checkout]
+      security: [{ customer: [] }]
+      summary: Thank-you page → asks Stripe and finalizes if paid (idempotent with the webhook)
+      parameters: [{ name: order, in: query, required: true, schema: { type: string, pattern: "^SM-[A-Z0-9]{6}$" } }]
+      responses:
+        "200": { description: "{ order: Order, payment_status: paid | processing (OXXO voucher pending) | requires_payment | canceled | null }" }
+        "400": { description: errors.invalidSession }
+        "404": { description: Not this customer's order }
+  /api/checkout/coupon:
+    post:
+      tags: [Checkout]
+      security: [{ customer: [] }]
+      summary: Preview a coupon for a product (rate-limited against code guessing)
+      description: |
+        Server-side price. Checks, in order: exists + active, start date, expiration, total-uses cap (paid orders only),
+        once per customer (paid orders only), product scope, minimum purchase. One-time totals between $0.01 and $9.99
+        are raised to Stripe's $10 MXN minimum; $0 = free order. Monthly products: first month only, never free.
+      requestBody: { content: { application/json: { schema: { type: object, required: [sku, code], properties: { sku: { type: string }, code: { type: string } } } } } }
+      responses:
+        "200": { description: "{ preview: { code, description, subtotal_cents, discount_cents, total_cents, free, min_charge_applied, first_month_only } }" }
+        "400": { description: "errors.couponNotFound | couponNotStarted | couponExpired | couponUsedUp | couponAlreadyUsed | couponNotApplicable | couponMinPurchase" }
+        "404": { description: errors.productNotFound }
+        "429": { description: errors.tooManyRequests }
+  /api/checkout/cancel:
+    post:
+      tags: [Checkout]
+      security: [{ customer: [] }]
+      summary: '"Cambiar algo" on the payment step: cancel the pending order, release the held slot, cancel the Stripe payment'
+      requestBody: { content: { application/json: { schema: { type: object, required: [order], properties: { order: { type: string } } } } } }
+      responses: { "200": { description: "{ ok, status }" }, "404": { description: errors.notFound }, "409": { description: errors.alreadyPaid } }
+
+  /api/webhooks/stripe:
+    post:
+      tags: [Cron & webhooks]
+      summary: Stripe webhook (signature verified with STRIPE_WEBHOOK_SECRET, events deduplicated)
+      description: |
+        Subscribe the endpoint to: payment_intent.succeeded, payment_intent.canceled, payment_intent.payment_failed,
+        invoice.paid, customer.subscription.updated, customer.subscription.deleted.
+        succeeded / invoice.paid / subscription active → paid + fulfillment (idempotent); canceled (incl. expired OXXO voucher) → order cancelled + hold released;
+        subscription deleted → note + admin notice; payment_failed is informational (the client retries in the card form).
+      responses: { "200": { description: "{ received: true, duplicate? }" }, "400": { description: errors.invalidSignature }, "503": { description: Secret not configured } }
+
+  /api/downloads/{token}:
+    get:
+      tags: [Account]
+      summary: Emailed download link (30 days, 10 downloads) → 302 to the file
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses: { "302": { description: File, or /cuenta/pedidos?descarga=vencida|pendiente } }
+
+  /api/bookings/manage/{token}:
+    get:
+      tags: [Bookings]
+      summary: Booking from an email manage link
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: "{ booking, can_change, min_notice_hours }" }, "404": { description: errors.bookingNotFound } }
+  /api/bookings/manage/{token}/availability:
+    get:
+      tags: [Bookings]
+      summary: Slots for rescheduling (its own slot counts as free)
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }, { name: from, in: query, schema: { type: string, format: date } }]
+      responses: { "200": { description: AvailabilityResponse } }
+  /api/bookings/manage/{token}/reschedule:
+    post:
+      tags: [Bookings]
+      summary: Move a confirmed booking (≥ min notice); emails a new ICS (SEQUENCE+1)
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [starts_at], properties: { starts_at: { type: string, format: date-time } } } } } }
+      responses: { "200": { description: "{ booking }" }, "409": { description: errors.tooLateToChange | errors.slotTaken } }
+  /api/bookings/manage/{token}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Cancel a confirmed booking (≥ min notice); emails ICS CANCEL, notifies Silvia (refunds handled in Stripe)
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string, maxLength: 255 } } } } } }
+      responses: { "200": { description: "{ booking }" }, "409": { description: errors.tooLateToChange } }
+
+  /api/me/profile:
+    patch:
+      tags: [Account]
+      security: [{ customer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [first_name, last_name], properties: { first_name: { type: string }, last_name: { type: string }, phone: { type: string } } } } } }
+      responses: { "200": { description: "{ user }" }, "400": { description: validation.nameRequired | validation.phone } }
+  /api/me/orders:
+    get:
+      tags: [Account]
+      security: [{ customer: [] }]
+      summary: Paid / fulfilled / shipped / refunded orders
+      responses: { "200": { description: "{ orders: Order[] }" } }
+  /api/me/orders/{id}/download/{format}:
+    get:
+      tags: [Account]
+      security: [{ customer: [] }]
+      summary: Signed-in download of a paid digital edition → 302 to the file
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: format, in: path, required: true, schema: { type: string, enum: [pdf, epub, mobi] } }]
+      responses: { "302": { description: File }, "404": { description: errors.notFound } }
+  /api/me/bookings:
+    get:
+      tags: [Account]
+      security: [{ customer: [] }]
+      summary: "Bookings, each with manage_url when it can still change"
+      responses: { "200": { description: "{ bookings: (Booking & { manage_url })[] }" } }
+
+  /api/admin/stats:
+    get: { tags: [Admin], security: [{ admin: [] }], summary: Month KPIs (one query), responses: { "200": { description: "{ stats: AdminStats }" } } }
+  /api/admin/orders:
+    get:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      parameters: [{ name: status, in: query, schema: { type: string } }]
+      responses: { "200": { description: "{ orders: Order[] }" } }
+  /api/admin/orders/{id}:
+    get: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: "{ order }" } } }
+    patch:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Status transition (state machine), ship with tracking (emails the customer), invoice sent, notes
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { status: { type: string }, carrier: { type: string }, tracking_number: { type: string }, invoice_sent: { type: boolean }, notes: { type: string } } }
+      responses: { "200": { description: "{ order }" }, "400": { description: validation.trackingRequired }, "409": { description: errors.invalidTransition | errors.notPhysical } }
+  /api/admin/bookings:
+    get:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      parameters: [{ name: scope, in: query, schema: { type: string, enum: [upcoming, past] } }]
+      responses: { "200": { description: "{ bookings }" } }
+  /api/admin/bookings/{id}:
+    patch:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Mark completed / no_show / cancelled (cancel emails the client unless notify=false)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [completed, cancelled, no_show] }, reason: { type: string }, notify: { type: boolean } } } } } }
+      responses: { "200": { description: "{ booking }" }, "409": { description: errors.invalidTransition } }
+  /api/admin/availability:
+    get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ rules, blocks }" } } }
+    put:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Replace weekly rules (HH:MM, end > start, no overlaps per day)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { rules: { type: array, items: { type: object, properties: { weekday: { type: integer, minimum: 0, maximum: 6 }, start_time: { type: string }, end_time: { type: string } } } } } } } } }
+      responses: { "200": { description: "{ rules }" }, "400": { description: validation.invalidRules | validation.overlappingRules } }
+  /api/admin/availability/blocks:
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [starts_at, ends_at], properties: { starts_at: { type: string, format: date-time }, ends_at: { type: string, format: date-time }, reason: { type: string } } } } } }
+      responses: { "201": { description: "{ block }" }, "400": { description: validation.invalidRange } }
+  /api/admin/availability/blocks/{id}:
+    delete: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: OK } } }
+  /api/admin/leads:
+    get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ leads: Lead[] } (tokens never exposed)" } } }
+  /api/admin/leads.csv:
+    get: { tags: [Admin], security: [{ admin: [] }], summary: "CSV export (UTF-8 BOM, formula injection neutralized)", responses: { "200": { description: text/csv } } }
+  /api/admin/messages:
+    get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ contact, corporate }" } } }
+  /api/admin/contact/{id}:
+    patch:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [new, replied, archived] } } } } } }
+      responses: { "200": { description: OK }, "400": { description: validation.status } }
+  /api/admin/corporate/{id}:
+    patch:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [new, quoted, won, lost, archived] } } } } } }
+      responses: { "200": { description: OK }, "400": { description: validation.status } }
+  /api/admin/products:
+    get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ products } (including inactive)" } } }
+  /api/admin/products/{sku}:
+    patch:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Edit price (integer centavos, ≥ 1000 = $10 MXN Stripe minimum), features, active, popular
+      parameters: [{ name: sku, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, description: { type: string }, price_cents: { type: integer }, compare_at_cents: { type: [integer, "null"] }, features: { type: array, items: { type: string } }, popular: { type: boolean }, active: { type: boolean } } } } } }
+      responses: { "200": { description: "{ product }" }, "400": { description: validation.price } }
+  /api/admin/settings:
+    get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ settings: AdminSettings }" } } }
+    put:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Update known keys only (URLs must be https; WhatsApp digits only; emails validated)
+      responses: { "200": { description: "{ settings }" }, "400": { description: validation.url | validation.email | validation.phone | validation.number } }
+  /api/admin/coupons:
+    get: { tags: [Admin], security: [{ admin: [] }], summary: All coupons with uses_count, responses: { "200": { description: "{ coupons: Coupon[] }" } } }
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Create a coupon
+      description: |
+        code: 3-40 of A-Z 0-9 _ - (normalized to upper case). discount_type percent (1-100) | fixed (centavos, ≥ 100).
+        applies_to all | books | services | products (+ product_skus, known SKUs only). starts_at < expires_at (ISO).
+        max_uses ≥ 1 or null; min_purchase_cents ≥ 0 or null; once_per_customer; active.
+      responses: { "201": { description: "{ coupon }" }, "400": { description: validation.coupon* }, "409": { description: errors.couponCodeTaken } }
+  /api/admin/coupons/{id}:
+    put:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: "{ coupon }" }, "404": { description: errors.notFound }, "409": { description: errors.couponCodeTaken } }
+    delete:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Delete an unused coupon (used ones must be deactivated to keep order history)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: OK }, "404": { description: errors.notFound }, "409": { description: errors.couponInUse } }
+  /api/admin/testimonials:
+    get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ testimonials }" } } }
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Create (published requires permission_confirmed)
+      responses: { "201": { description: "{ testimonial }" }, "400": { description: validation.testimonialPermission } }
+  /api/admin/testimonials/{id}:
+    put: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: "{ testimonial }" } } }
+    delete: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: OK } } }
+  /api/admin/blog:
+    get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ posts } (drafts included)" } } }
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Create post (slug from title when empty; unique)
+      responses: { "201": { description: "{ post }" }, "400": { description: validation.* }, "409": { description: errors.slugTaken } }
+  /api/admin/blog/{id}:
+    get: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: "{ post }" } } }
+    put:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Update (keeps the original published_at; draft clears it)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: "{ post }" }, "409": { description: errors.slugTaken } }
+    delete: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: OK } } }
+
+  /api/cron/booking-reminders:
+    get:
+      tags: [Cron & webhooks]
+      security: [{ cron: [] }]
+      summary: Hourly (:30) — expire stale holds, send 24h reminders once
+      responses: { "200": { description: "{ ok, reminders, expired }" }, "401": { description: errors.unauthorized } }
+  /api/cron/daily:
+    get:
+      tags: [Cron & webhooks]
+      security: [{ cron: [] }]
+      summary: Daily (15:00 UTC) — nurture emails (days 2, 5, 9 after confirming), purge expired sessions / codes
+      responses: { "200": { description: "{ ok, nurture }" }, "401": { description: errors.unauthorized } }

@@ -1,0 +1,44 @@
+---
+description: Frontend styling, i18n, forms, and UI conventions
+globs: client/**/*.{ts,tsx,css}
+alwaysApply: false
+---
+
+# Frontend Conventions
+
+## Paths
+- `@/*` → `client/`, `@shared/*` → `shared/` — prefer aliases over deep relatives
+
+## Styling
+- Tailwind 4 (config in `tailwind.config.ts`, loaded by `@config` in `client/global.css`) + plain CSS for the shells (`site-*`, `portal-*`, `otp-code*`, `prose-article`) in `client/global.css`
+- **Never** arbitrary colors (`text-emerald-500`, `bg-[#123456]`, …) in new UI — use brand tokens: `navy` (+ `navy-800/900/950`, `navy-tint`), `pink` (+ `pink-strong`, `pink-tint`, `pink-ink`), and semantic `primary`, `secondary`, `muted`, `destructive`, `border`, `foreground`. Documented exceptions: status badges (`StatusBadge`) and the card-network colors on the payment card preview (`PaymentStep`)
+- Fonts: `font-display` (Fraunces) for headings, Inter for body
+- Shared building blocks: `components/site/primitives.tsx` (`btnPrimary`, `btnGhost`, `btnPink`, `btnSmall`, `inputClass`, `Field`, `FormError`, `PageHero`, `Reveal`, `SilviaPhoto`, `Honeypot`), `components/wizard/*` (`Stepper`, `WizardCard`, `OptionCard`, `SlotPicker`, `CheckoutWizard`, `PaymentStep` with Stripe card Elements: never collect card data in our own inputs), `components/portal/*` (`PortalShell`, `PortalPage`, `StatusBadge`, `AuthCard`, `OtpCodeInput`)
+- Icons: lucide-react
+- Photos: `public/images/silvia/*-{640,1200}.webp` via `SilviaPhoto` (rebuild with `npm run images:build`)
+
+## Mobile responsiveness (mandatory on every UI change)
+- Full standard: **`.cursor/rules/mobile-responsive.mdc`** (alwaysApply)
+- Public site and portals on phones: top bar + **bottom tab bar (4 tabs + "Más")** + bottom sheet menu (groundwork pattern). Never a burger dropdown
+- Wizards: primary actions in `.wizard-actions` (sticky above the tab bar on phones, one compact row)
+- Validate with `npm run audit:mobile` (320 + 375 px, fails on any sideways scroll)
+
+## i18n (mandatory on every UI change)
+- **Never hardcode** user-visible strings (buttons, labels, empty states, errors, Yup messages, `aria-label`, PageMeta title/description)
+- Keys in `client/locales/es/translation.json`; arrays of copy via `useList(key)`; rich text via `<Trans components>`
+- Prefer split keys for emphasized copy (`titleBefore` / `titleEm`) over HTML in JSON
+
+## SEO
+- Every route renders **`PageMeta`** (`client/components/PageMeta.tsx`): title, description, canonical, OG/Twitter, JSON-LD (`Person`, `Book` + `Offer`, `Service`, `FAQPage`, `Article`). `noIndex` on account/admin/checkout/utility pages
+- `/sitemap.xml` is served by the API (includes published blog posts)
+
+## Design docs (mandatory on UI/brand/email changes)
+- **ALWAYS update `DESIGN_SYSTEM.md`** in the same change when visuals, branding, email chrome, public pages, or product flows change
+
+## Forms
+- Formik + Yup (`client/lib/validation.ts` mirrors the API validators); submit via Redux thunks
+- Every public form has the `Honeypot` field (API drops bots silently) and shows API errors with `FormError`
+- `Field` wires label (`htmlFor`), hint and error (`aria-describedby`, `aria-invalid`) — use it for every input
+
+## Logging
+- UI: `client/utils/logger.ts` only (not raw `console.*`)

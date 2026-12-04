@@ -1,0 +1,16 @@
+---
+description: Database schema, migrations, and TiDB SQL conventions
+globs: database/**/*,api/index.ts
+alwaysApply: false
+---
+
+# Database & Migrations
+
+- Source of truth for structure while coding: **`database/schema.sql`**
+- Schema changes: create `database/migrations/YYYYMMDD_HHMMSS_description.sql` (TiDB Cloud Serverless / MySQL 8.0 compatible), run `npm run db:migrate` (ledger: `schema_migrations`), then regenerate `schema.sql`
+- Credentials: `.env` (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME=silvia`, `DB_SSL`)
+- Always connect with `--ssl-mode=REQUIRED --protocol=TCP`
+- Money: `*_cents` INT UNSIGNED, MXN only. Times: DATETIME in UTC (pool `timezone: "Z"`); convert to America/Mexico_City only for display / slot math (`zonedToUtc`, `localDate`)
+- Booking writes (`createBookingIfFree`, `rescheduleBookingIfFree`) serialize on the `booking_lock` settings row — keep new slot-taking writes inside `withBookingLock`
+- Map DB errors to friendly API responses (409 duplicate) — never leak raw MySQL/TiDB messages
+- TiDB bills per request unit: fold related reads into one query (see `adminStats`), batch with `IN (?)`, keep crons cheap (hourly reminders, daily nurture + cleanup)
