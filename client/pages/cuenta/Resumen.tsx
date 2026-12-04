@@ -6,12 +6,13 @@ import { PortalPage } from "@/components/portal/PortalShell";
 import { formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMyBookings, fetchMyOrders } from "@/store/slices/accountSlice";
+import { OverviewSkeleton } from "@/components/ui/Skeleton";
 
 export default function Resumen() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const user = useAppSelector((s) => s.auth.customer.user);
-  const { orders, bookings } = useAppSelector((s) => s.account);
+  const { orders, bookings, loadedOrders, loadedBookings } = useAppSelector((s) => s.account);
 
   useEffect(() => {
     void dispatch(fetchMyOrders());
@@ -23,6 +24,10 @@ export default function Resumen() {
   const card = "flex min-w-0 items-center justify-between gap-3 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-border transition hover:ring-pink";
   return (
     <PortalPage title={user?.first_name ? t("account.hello", { name: user.first_name }) : t("account.helloFallback")} lead={t("account.overviewText")}>
+      {!loadedOrders || !loadedBookings ? (
+        <OverviewSkeleton />
+      ) : (
+        <>
       {next ? (
         <div className="mb-5 rounded-3xl bg-gradient-to-br from-navy to-navy-950 p-6 text-white">
           <p className="text-xs font-semibold uppercase tracking-widest text-pink">{next.product_name}</p>
@@ -69,6 +74,8 @@ export default function Resumen() {
           <ArrowRight className="h-5 w-5 shrink-0 text-slate-400" />
         </Link>
       </div>
+        </>
+      )}
     </PortalPage>
   );
 }

@@ -2,7 +2,8 @@ import { Check, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import PageMeta from "@/components/PageMeta";
-import { CardSkeleton, useProducts } from "@/components/site/ServiceCards";
+import { useProducts } from "@/components/site/ServiceCards";
+import { ProductCardsSkeleton } from "@/components/ui/Skeleton";
 import { Eyebrow, Reveal, SilviaPhoto, btnGhost, btnPrimary } from "@/components/site/primitives";
 import { useList } from "@/hooks/useList";
 import { cn } from "@/lib/cn";
@@ -115,7 +116,7 @@ export default function Libro() {
             <h2 className="font-display text-3xl font-semibold text-navy-950 sm:text-4xl">{t("book.formats.title")}</h2>
           </Reveal>
           {loading ? (
-            <CardSkeleton />
+            <ProductCardsSkeleton withIcon={false} />
           ) : (
             <div className="grid gap-6 lg:grid-cols-3">
               {products.map((p, i) => (

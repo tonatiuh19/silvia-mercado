@@ -6,6 +6,7 @@ import type { Actor } from "@shared/api";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMe, logout } from "@/store/slices/authSlice";
 import PageMeta from "@/components/PageMeta";
+import { PortalShellSkeleton } from "@/components/ui/Skeleton";
 
 export type PortalNavItem = {
   to: string;
@@ -68,11 +69,7 @@ export default function PortalShell({ actor, loginPath, titleKey, nav, tabs }: P
   }, [navOpen]);
 
   if (!bootstrapped || loadingMe || !user) {
-    return (
-      <div className="portal-shell portal-shell--loading" aria-busy>
-        <div className="portal-skeleton" />
-      </div>
-    );
+    return <PortalShellSkeleton actor={actor} />;
   }
 
   const homePath = actor === "admin" ? "/admin" : "/cuenta";

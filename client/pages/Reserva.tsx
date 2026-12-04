@@ -9,6 +9,7 @@ import { SlotPicker } from "@/components/wizard/SlotPicker";
 import { formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { cancelManagedBooking, fetchManageAvailability, fetchManagedBooking, rescheduleManagedBooking } from "@/store/slices/manageSlice";
+import { StatusCardSkeleton } from "@/components/ui/Skeleton";
 
 /** Self-service link from the confirmation / reminder emails: reschedule or cancel (≥ 24 h before). */
 export default function Reserva() {
@@ -32,9 +33,7 @@ export default function Reserva() {
       <PageMeta title={t("meta.manage.title")} description={t("meta.manage.description")} noIndex />
       <div className="mx-auto max-w-2xl rounded-3xl bg-white p-6 shadow-xl ring-1 ring-border sm:p-10">
         {m.loading ? (
-          <p className="flex items-center justify-center gap-3 py-10 text-slate-600">
-            <Spinner /> {t("manage.loading")}
-          </p>
+          <StatusCardSkeleton label={t("manage.loading")} />
         ) : !b ? (
           <div className="text-center">
             <CalendarX className="mx-auto h-12 w-12 text-pink" />

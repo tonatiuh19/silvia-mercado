@@ -424,20 +424,71 @@
 .portal-shell--admin {
   --portal-sidebar: #1a1240;
 }
-.portal-shell--loading {
+/* ── Skeletons (client/components/ui/Skeleton.tsx) ──
+   .sk        one placeholder block: brand-tinted, soft shimmer sweep.
+   .sk-region wraps a whole loading layout: invisible for the first 150 ms (fast loads never flicker),
+              then fades in. Space is reserved the whole time, so nothing jumps when data lands. */
+.sk {
+  position: relative;
+  overflow: hidden;
   display: block;
-  padding: 2rem;
+  border-radius: 0.75rem;
+  background: hsl(213 60% 93%);
 }
-.portal-skeleton {
-  height: 60vh;
-  border-radius: 1.5rem;
-  background: linear-gradient(90deg, #eaf0f9, #f6f9fd, #eaf0f9);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite;
+.sk::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.65), transparent);
+  animation: sk-shimmer 1.5s ease-in-out infinite;
 }
-@keyframes shimmer {
+.sk--dark {
+  background: rgb(255 255 255 / 0.12);
+}
+.sk--dark::after {
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.18), transparent);
+}
+.portal-sk-sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 1.4rem 1rem;
+  background: var(--portal-sidebar);
+}
+.portal-sk-mobilebar {
+  display: none !important;
+}
+@media (max-width: 900px) {
+  .portal-sk-sidebar {
+    display: none;
+  }
+  .portal-sk-mobilebar {
+    display: flex !important;
+  }
+}
+.sk-region {
+  animation: sk-in 0.25s ease-out 150ms both;
+}
+@keyframes sk-shimmer {
   to {
-    background-position: -200% 0;
+    transform: translateX(100%);
+  }
+}
+@keyframes sk-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk::after {
+    animation: none;
+    display: none;
+  }
+  .sk-region {
+    animation-duration: 0.01s;
   }
 }
 .portal-mobile-bar,

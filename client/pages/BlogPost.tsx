@@ -9,6 +9,7 @@ import { formatDateLong } from "@/lib/format";
 import { renderMarkdown } from "@/lib/markdown";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchPost } from "@/store/slices/siteSlice";
+import { ArticleSkeleton } from "@/components/ui/Skeleton";
 
 const CTA_PATH = { libro: "/libro", consulta: "/agendar", capitulo: "/capitulo-gratis" } as const;
 
@@ -24,7 +25,7 @@ export default function BlogPost() {
 
   const html = useMemo(() => (post ? renderMarkdown(post.body_md) : ""), [post]);
 
-  if (postLoading || (!post && !postError)) return <div className="mx-auto my-20 h-96 max-w-3xl animate-pulse rounded-3xl bg-secondary px-4" aria-busy />;
+  if (postLoading || (!post && !postError)) return <ArticleSkeleton />;
   if (!post) {
     return (
       <section className="px-4 py-28 text-center">

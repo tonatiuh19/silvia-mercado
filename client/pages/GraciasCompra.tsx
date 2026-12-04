@@ -4,11 +4,12 @@ import { useTranslation } from "react-i18next";
 import { CalendarCheck, CheckCircle2, Clock, Download, Truck } from "lucide-react";
 import PageMeta from "@/components/PageMeta";
 import AuthCard from "@/components/portal/AuthCard";
-import { FormError, Spinner, btnGhost, btnPrimary } from "@/components/site/primitives";
+import { FormError, btnGhost, btnPrimary } from "@/components/site/primitives";
 import { formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMe } from "@/store/slices/authSlice";
 import { confirmCheckout } from "@/store/slices/checkoutSlice";
+import { StatusCardSkeleton } from "@/components/ui/Skeleton";
 
 /** After the card form / OXXO slip. Confirms with the API (which asks Stripe directly), so it works before the webhook. */
 export default function GraciasCompra() {
@@ -40,9 +41,7 @@ export default function GraciasCompra() {
       <PageMeta title={t("meta.thanks.title")} description={t("meta.thanks.description")} noIndex />
       <div className="mx-auto max-w-2xl rounded-3xl bg-white p-6 shadow-xl ring-1 ring-border sm:p-10">
         {!auth.bootstrapped || (confirming && !order) || (auth.user && orderNumber && !order && !confirmError) ? (
-          <p className="flex items-center justify-center gap-3 py-10 text-slate-600" aria-live="polite">
-            <Spinner /> {t("thanks.confirming")}
-          </p>
+          <StatusCardSkeleton label={t("thanks.confirming")} />
         ) : !auth.user ? (
           <AuthCard actor="customer" />
         ) : !order || !orderNumber ? (

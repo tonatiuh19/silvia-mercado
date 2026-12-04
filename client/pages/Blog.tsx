@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { formatShortDate } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchPosts } from "@/store/slices/siteSlice";
+import { PostCardsSkeleton } from "@/components/ui/Skeleton";
 
 export const BLOG_CATEGORIES: BlogCategory[] = ["ahorro", "inversion", "deudas", "retiro", "habitos"];
 
@@ -49,7 +50,7 @@ export default function Blog() {
           </div>
 
           {postsLoading && !posts.length ? (
-            <div className="grid gap-6 md:grid-cols-2">{[0, 1].map((i) => <div key={i} className="h-72 animate-pulse rounded-3xl bg-secondary" />)}</div>
+            <PostCardsSkeleton />
           ) : posts.length ? (
             <div className="grid gap-6 md:grid-cols-2">
               {posts.map((p, i) => (

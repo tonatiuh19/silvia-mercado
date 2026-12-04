@@ -9,6 +9,7 @@ import { fetchTeam, inviteMember, updateMember } from "@/store/slices/adminSlice
 import { translateApiError } from "@/lib/api";
 import { formatShortDate } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -16,7 +17,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export default function Equipo() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { team, saving, error, loading } = useAppSelector((s) => s.admin);
+  const { team, saving, error, loaded } = useAppSelector((s) => s.admin);
   const me = useAppSelector((s) => s.auth.admin.user);
   const [form, setForm] = useState<{ email: string; first_name: string; role: AdminRole } | null>(null);
   const [formError, setFormError] = useState("");
@@ -85,8 +86,8 @@ export default function Equipo() {
         </div>
       ) : null}
 
-      {loading["admin/team"] && !team.length ? (
-        <Spinner />
+      {!loaded["admin/team"] ? (
+        <ListSkeleton rows={3} actions={2} badge={false} />
       ) : (
         <ul className="space-y-3">
           {team.map((m) => {

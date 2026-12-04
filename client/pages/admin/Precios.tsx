@@ -6,6 +6,7 @@ import { Field, FormError, Spinner, btnPrimary, inputClass } from "@/components/
 import { formatMXN } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchProducts, patchProduct } from "@/store/slices/adminSlice";
+import { Sk, SkeletonRegion } from "@/components/ui/Skeleton";
 
 function ProductEditor({ p }: { p: Product }) {
   const { t } = useTranslation();
@@ -62,18 +63,34 @@ function ProductEditor({ p }: { p: Product }) {
 export default function Precios() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { products, error } = useAppSelector((s) => s.admin);
+  const { products, error, loaded } = useAppSelector((s) => s.admin);
   useEffect(() => {
     void dispatch(fetchProducts());
   }, [dispatch]);
   return (
     <PortalPage title={t("admin.nav.products")} lead={t("admin.products.intro")}>
       <FormError error={error} />
-      <ul className="mt-3 grid gap-4 lg:grid-cols-2">
-        {products.map((p) => (
-          <ProductEditor key={`${p.sku}-${p.price_cents}-${p.active}`} p={p} />
-        ))}
-      </ul>
+      {!loaded["admin/products"] ? (
+        <SkeletonRegion as="ul" className="mt-3 grid gap-4 lg:grid-cols-2">
+          {Array.from({ length: 6 }, (_, i) => (
+            <li key={i} className="rounded-3xl bg-white p-5 ring-1 ring-border">
+              <Sk className="h-5 w-2/3" />
+              <Sk className="mt-2 h-3.5 w-1/3" />
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <Sk className="h-12 rounded-2xl" />
+                <Sk className="h-12 rounded-2xl" />
+              </div>
+              <Sk className="mt-4 h-10 w-28 rounded-full" />
+            </li>
+          ))}
+        </SkeletonRegion>
+      ) : (
+        <ul className="mt-3 grid gap-4 lg:grid-cols-2">
+          {products.map((p) => (
+            <ProductEditor key={`${p.sku}-${p.price_cents}-${p.active}`} p={p} />
+          ))}
+        </ul>
+      )}
     </PortalPage>
   );
 }

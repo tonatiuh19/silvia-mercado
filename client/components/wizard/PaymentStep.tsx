@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { formatMXN } from "@/lib/format";
 import { logger } from "@/utils/logger";
 import { Field, FormError, Spinner, btnPrimary, inputClass } from "@/components/site/primitives";
+import { Sk } from "@/components/ui/Skeleton";
 
 /** Stripe.js loads once per publishable key, only when the payment step opens. */
 const stripeCache = new Map<string, Promise<Stripe | null>>();
@@ -62,6 +63,8 @@ function CardForm({ payment, name: initialName, email, onDone }: PaymentStepProp
   const [brand, setBrand] = useState("unknown");
   const [done, setDone] = useState<Record<FieldKey, boolean>>({ number: false, expiry: false, cvc: false });
   const [focus, setFocus] = useState<FieldKey | null>(null);
+  // Stripe's secure iframes take a moment to appear: shimmer in each field until it's ready.
+  const [mounted, setMounted] = useState<Record<FieldKey, boolean>>({ number: false, expiry: false, cvc: false });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const ready = Boolean(stripe && elements) && done.number && done.expiry && done.cvc && name.trim().length > 2;
@@ -69,6 +72,7 @@ function CardForm({ payment, name: initialName, email, onDone }: PaymentStepProp
 
   const field = (key: FieldKey) => ({
     options: { style: FIELD_STYLE, ...(key === "number" ? { showIcon: true, iconStyle: "solid" as const, disableLink: true } : {}) },
+    onReady: () => setMounted((m) => ({ ...m, [key]: true })),
     onFocus: () => setFocus(key),
     onBlur: () => setFocus(null),
     onChange: (e: { complete: boolean; error?: { message: string } } & Partial<Pick<StripeCardNumberElementChangeEvent, "brand">>) => {
@@ -95,7 +99,7 @@ function CardForm({ payment, name: initialName, email, onDone }: PaymentStepProp
     onDone(r.paymentIntent?.status === "succeeded" ? "paid" : "pending");
   };
 
-  const shell = (key: FieldKey) => cn("rounded-2xl border bg-white px-4 py-3.5 transition", focus === key ? "border-pink ring-2 ring-pink/30" : "border-border", done[key] && focus !== key && "border-navy/30");
+  const shell = (key: FieldKey) => cn("relative rounded-2xl border bg-white px-4 py-3.5 transition", focus === key ? "border-pink ring-2 ring-pink/30" : "border-border", done[key] && focus !== key && "border-navy/30");
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
@@ -119,19 +123,22 @@ function CardForm({ payment, name: initialName, email, onDone }: PaymentStepProp
       <div className="space-y-1.5 text-sm font-medium text-navy-950">
         <span>{t("payment.number")}</span>
         <div className={shell("number")}>
-          <CardNumberElement {...field("number")} />
+          {!mounted.number ? <Sk className="absolute inset-x-4 top-1/2 h-4 -translate-y-1/2" /> : null}
+            <CardNumberElement {...field("number")} />
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="min-w-0 space-y-1.5 text-sm font-medium text-navy-950">
           <span>{t("payment.expiry")}</span>
           <div className={shell("expiry")}>
+            {!mounted.expiry ? <Sk className="absolute inset-x-4 top-1/2 h-4 -translate-y-1/2" /> : null}
             <CardExpiryElement {...field("expiry")} />
           </div>
         </div>
         <div className="min-w-0 space-y-1.5 text-sm font-medium text-navy-950">
           <span>{t("payment.cvc")}</span>
           <div className={shell("cvc")}>
+            {!mounted.cvc ? <Sk className="absolute inset-x-4 top-1/2 h-4 -translate-y-1/2" /> : null}
             <CardCvcElement {...field("cvc")} />
           </div>
         </div>

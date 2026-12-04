@@ -10,6 +10,12 @@ import Equipo from "./Equipo";
 import AdminArea from "./AdminArea";
 import AdminShell from "./AdminShell";
 
+/** The real rows (the skeleton also renders list items while loading). */
+const rows = async () => {
+  await waitFor(() => expect(screen.queryByTestId("skeleton")).toBeNull());
+  return screen.getAllByRole("listitem");
+};
+
 const member = (over: Partial<AdminMember> = {}): AdminMember => ({ id: 1, email: "silvia@example.com", first_name: "Silvia", last_name: "Mercado", role: "owner", active: true, last_login_at: "2030-01-02T00:00:00Z", created_at: "2030-01-01T00:00:00Z", ...over });
 
 describe("access map", () => {
@@ -78,7 +84,7 @@ describe("Equipo", () => {
   it("lists the team, marks you, shows last login / never / inactive", async () => {
     mockApi({ "GET /admin/team": () => ({ data: { admins: [member(), member({ id: 2, email: "lu@example.com", first_name: null, last_name: null, role: "content", last_login_at: null }), member({ id: 3, email: "ex@example.com", first_name: "Ex", last_name: null, role: "admin", active: false })] } }) });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
-    const items = await screen.findAllByRole("listitem");
+    const items = await rows();
     expect(items).toHaveLength(3);
     expect(within(items[0]).getByText("Tú")).toBeInTheDocument();
     expect(within(items[1]).getByText("Aún no ha entrado")).toBeInTheDocument();
@@ -93,7 +99,7 @@ describe("Equipo", () => {
       "POST /admin/team": (b) => ({ status: 201, data: { admin: member({ id: 9, email: b.email, first_name: b.first_name ?? null, role: b.role, last_login_at: null }) } }),
     });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
-    await screen.findAllByRole("listitem");
+    await rows();
     await userEvent.click(screen.getByRole("button", { name: /Agregar persona/ }));
     await userEvent.type(screen.getByLabelText(/Correo/), "nope");
     await userEvent.click(screen.getByRole("button", { name: /Dar acceso/ }));
@@ -114,7 +120,7 @@ describe("Equipo", () => {
       "PATCH /admin/team/:id": () => ({ status: 409, data: { error: "errors.lastOwner" } }),
     });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
-    await screen.findAllByRole("listitem");
+    await rows();
     await userEvent.click(screen.getByRole("button", { name: /Quitar acceso/ }));
     expect(await screen.findByText("Debe quedar al menos una persona dueña activa.")).toBeInTheDocument();
   });
@@ -125,7 +131,7 @@ describe("Equipo", () => {
       "PATCH /admin/team/:id": (b) => ({ data: { admin: member({ id: 2, email: "ops@example.com", role: b.role ?? "admin", active: b.active ?? true }) } }),
     });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
-    const items = await screen.findAllByRole("listitem");
+    const items = await rows();
     await userEvent.selectOptions(within(items[1]).getByLabelText("Rol"), "content");
     await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "PATCH", url: "/admin/team/2", body: { role: "content" } }));
     await userEvent.click(within(screen.getAllByRole("listitem")[1]).getByRole("button", { name: /Quitar acceso/ }));

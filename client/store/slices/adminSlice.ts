@@ -43,6 +43,8 @@ type State = {
   team: AdminMember[];
   /** Keyed by thunk type prefix, e.g. "admin/orders". */
   loading: Record<string, boolean>;
+  /** Set once a read has answered (ok or error): before that, pages show skeletons, never "empty". */
+  loaded: Record<string, boolean>;
   saving: boolean;
   error: string | null;
   /** Bumped after every successful save (drives "Guardado" toasts). */
@@ -68,6 +70,7 @@ const initialState: State = {
   settings: null,
   coupons: [],
   loading: {},
+  loaded: {},
   saving: false,
   error: null,
   savedAt: 0,
@@ -208,9 +211,11 @@ const adminSlice = createSlice({
     })
       .addMatcher(isFulfilled(...READS), (s, a) => {
         s.loading[prefix(a.type)] = false;
+        s.loaded[prefix(a.type)] = true;
       })
       .addMatcher(isRejected(...READS), (s, a) => {
         s.loading[prefix(a.type)] = false;
+        s.loaded[prefix(a.type)] = true;
         s.error = (a.payload as string) || "errors.server";
       })
       .addMatcher(isPending(...WRITES), (s) => {

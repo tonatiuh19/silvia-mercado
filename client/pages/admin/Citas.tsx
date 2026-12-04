@@ -6,11 +6,13 @@ import { cn } from "@/lib/cn";
 import { formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchBookings, patchBooking } from "@/store/slices/adminSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 export default function Citas() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const { bookings, bookingsScope, error } = useAppSelector((s) => s.admin);
+  const loaded = useAppSelector((s) => s.admin.loaded);
   useEffect(() => {
     void dispatch(fetchBookings("upcoming"));
   }, [dispatch]);
@@ -28,7 +30,9 @@ export default function Citas() {
       }
     >
       <FormError error={error} />
-      {!bookings.length ? (
+      {!loaded["admin/bookings"] ? (
+        <ListSkeleton rows={4} actions={2} />
+      ) : !bookings.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.bookings.empty")}</p>
       ) : (
         <ul className="space-y-3">

@@ -8,6 +8,7 @@ import { inputClass } from "@/components/site/primitives";
 import { formatMXN, formatShortDate } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchOrders } from "@/store/slices/adminSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 const STATUSES: OrderStatus[] = ["paid", "fulfilled", "shipped", "refunded", "cancelled", "pending", "expired"];
 
@@ -38,7 +39,7 @@ export default function AdminPedidos() {
       }
     >
       {loading["admin/orders"] && !orders.length ? (
-        <div className="h-40 animate-pulse rounded-3xl bg-white" />
+        <ListSkeleton rows={5} />
       ) : !orders.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.orders.empty")}</p>
       ) : (

@@ -8,6 +8,7 @@ import { useList } from "@/hooks/useList";
 import { formatWhen, localInputToIso } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { addBlock, deleteBlock, fetchAvailabilityAdmin, saveRules } from "@/store/slices/adminSlice";
+import { Sk, SkeletonRegion } from "@/components/ui/Skeleton";
 
 const ORDER = [1, 2, 3, 4, 5, 6, 0];
 
@@ -15,7 +16,7 @@ export default function Disponibilidad() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const weekdays = useList("admin.weekdays");
-  const { rules, blocks, saving, error, savedAt } = useAppSelector((s) => s.admin);
+  const { rules, blocks, saving, error, savedAt, loaded } = useAppSelector((s) => s.admin);
   const [draft, setDraft] = useState<AvailabilityRule[]>([]);
   const [block, setBlock] = useState({ from: "", to: "", reason: "" });
   useEffect(() => {
@@ -24,6 +25,33 @@ export default function Disponibilidad() {
   useEffect(() => setDraft(rules.map(({ weekday, start_time, end_time }) => ({ weekday, start_time, end_time }))), [rules]);
 
   const update = (i: number, patch: Partial<AvailabilityRule>) => setDraft((d) => d.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  // Saving the weekly hours before they load would wipe them: skeleton until the API answers.
+  if (!loaded["admin/availability"])
+    return (
+      <PortalPage title={t("admin.nav.availability")}>
+        <SkeletonRegion className="space-y-5">
+          <div className="rounded-3xl bg-white p-5 ring-1 ring-border sm:p-6">
+            <Sk className="h-6 w-48" />
+            <Sk className="mt-2 h-4 w-72 max-w-full" />
+            <div className="mt-5 space-y-4">
+              {Array.from({ length: 7 }, (_, i) => (
+                <div key={i} className="grid gap-2 border-b border-border pb-4 last:border-0 sm:grid-cols-[120px_minmax(0,1fr)]">
+                  <Sk className="h-5 w-20" />
+                  <div className="flex gap-2">
+                    <Sk className="h-11 w-28 rounded-2xl" />
+                    <Sk className="h-11 w-28 rounded-2xl" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="rounded-3xl bg-white p-5 ring-1 ring-border sm:p-6">
+            <Sk className="h-6 w-40" />
+            <Sk className="mt-4 h-11 w-full rounded-2xl" />
+          </div>
+        </SkeletonRegion>
+      </PortalPage>
+    );
   return (
     <PortalPage title={t("admin.nav.availability")}>
       <FormError error={error} />

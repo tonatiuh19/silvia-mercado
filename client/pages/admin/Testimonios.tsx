@@ -6,6 +6,7 @@ import { PortalPage } from "@/components/portal/PortalShell";
 import { Field, FormError, Spinner, btnPrimary, btnSmall, inputClass } from "@/components/site/primitives";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { deleteTestimonial, fetchTestimonials, saveTestimonial } from "@/store/slices/adminSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 type Draft = Omit<Testimonial, "id">;
 const EMPTY: Draft = { first_name: "", city: "", quote: "", photo_url: "", permission_confirmed: false, published: false, sort_order: 0 };
@@ -14,6 +15,7 @@ export default function Testimonios() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const { testimonials, saving, error } = useAppSelector((s) => s.admin);
+  const loaded = useAppSelector((s) => s.admin.loaded);
   const [editing, setEditing] = useState<{ id: number | null; d: Draft } | null>(null);
   useEffect(() => {
     void dispatch(fetchTestimonials());
@@ -75,7 +77,9 @@ export default function Testimonios() {
           </div>
         </div>
       ) : null}
-      {!testimonials.length ? (
+      {!loaded["admin/testimonials"] ? (
+        <ListSkeleton rows={3} actions={2} badge={false} />
+      ) : !testimonials.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.testimonials.empty")}</p>
       ) : (
         <ul className="grid gap-3 md:grid-cols-2">

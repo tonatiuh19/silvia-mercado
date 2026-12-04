@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { formatMXN, formatShortDate, localInputToIso } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { deleteCoupon, fetchCoupons, fetchProducts, saveCoupon } from "@/store/slices/adminSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 /** Form state: pesos and local dates as the admin types them; converted on save. */
 type Draft = {
@@ -71,6 +72,7 @@ export default function Cupones() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const { coupons, products, saving, error } = useAppSelector((s) => s.admin);
+  const loaded = useAppSelector((s) => s.admin.loaded);
   const [editing, setEditing] = useState<{ id: number | null; d: Draft } | null>(null);
 
   useEffect(() => {
@@ -176,7 +178,9 @@ export default function Cupones() {
         <FormError error={error} />
       )}
 
-      {!coupons.length ? (
+      {!loaded["admin/coupons"] ? (
+        <ListSkeleton rows={3} actions={2} />
+      ) : !coupons.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.coupons.empty")}</p>
       ) : (
         <ul className="grid gap-3 md:grid-cols-2">

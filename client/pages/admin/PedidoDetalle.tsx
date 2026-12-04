@@ -8,12 +8,13 @@ import { Field, FormError, Spinner, btnGhost, btnPrimary, btnSmall, inputClass }
 import { formatMXN, formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchOrder, patchOrder } from "@/store/slices/adminSlice";
+import { Sk, SkeletonRegion } from "@/components/ui/Skeleton";
 
 export default function PedidoDetalle() {
   const { t } = useTranslation();
   const { id = "" } = useParams();
   const dispatch = useAppDispatch();
-  const { order, saving, error } = useAppSelector((s) => s.admin);
+  const { order, saving, error, loading, loaded } = useAppSelector((s) => s.admin);
   const [carrier, setCarrier] = useState("");
   const [tracking, setTracking] = useState("");
   const [notes, setNotes] = useState("");
@@ -29,7 +30,31 @@ export default function PedidoDetalle() {
     }
   }, [id, order]);
 
-  if (!order || order.id !== Number(id)) return <div className="h-60 animate-pulse rounded-3xl bg-white" />;
+  if (!order || order.id !== Number(id)) {
+    const back = <Link to="/admin/pedidos" className={btnSmall}><ArrowLeft className="h-4 w-4" /> {t("admin.orders.back")}</Link>;
+    // A missing order used to shimmer forever: once the API answers, say so.
+    if (!loading["admin/order"] && loaded["admin/order"]) return <PortalPage title={t("admin.nav.orders")} actions={back}><FormError error={error ?? "errors.notFound"} /></PortalPage>;
+    return (
+      <PortalPage title={t("admin.nav.orders")} actions={back}>
+        <SkeletonRegion className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="divide-y divide-border rounded-3xl bg-white px-5 ring-1 ring-border">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="grid gap-2 py-4 sm:grid-cols-[180px_minmax(0,1fr)]">
+                <Sk className="h-3 w-24" />
+                <Sk className={i % 2 ? "h-4 w-1/2" : "h-4 w-3/4"} />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-3 rounded-3xl bg-white p-5 ring-1 ring-border">
+            <Sk className="h-5 w-1/2" />
+            <Sk className="h-12 w-full rounded-2xl" />
+            <Sk className="h-12 w-full rounded-2xl" />
+            <Sk className="h-11 w-full rounded-full" />
+          </div>
+        </SkeletonRegion>
+      </PortalPage>
+    );
+  }
   const setStatus = (status: OrderStatus) => void dispatch(patchOrder({ id: order.id, patch: { status } }));
   const row = (k: string, v: React.ReactNode) => (
     <div className="grid gap-1 py-3 sm:grid-cols-[180px_minmax(0,1fr)]">

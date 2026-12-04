@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AvailabilityResponse } from "@shared/api";
 import { cn } from "@/lib/cn";
 import { addDays, dayParts, formatTime, formatWhen, todayLocal } from "@/lib/format";
-import { Spinner } from "@/components/site/primitives";
+import { SlotPickerSkeleton } from "@/components/ui/Skeleton";
 
 const WINDOW_DAYS = 14;
 
@@ -62,9 +62,7 @@ export function SlotPicker({
       </div>
 
       {loading ? (
-        <p className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500" aria-live="polite">
-          <Spinner className="h-4 w-4" /> {t("checkout.loadingSlots")}
-        </p>
+        <SlotPickerSkeleton label={t("checkout.loadingSlots")} />
       ) : !anySlots ? (
         <p className="rounded-2xl bg-secondary p-5 text-center text-sm text-navy-950">{t("checkout.noSlots")}</p>
       ) : (

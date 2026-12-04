@@ -14,7 +14,8 @@ import { cancelCheckout, clearCoupon, clearPayment, clearSubmitError, fetchAvail
 import { logger } from "@/utils/logger";
 import AuthCard from "@/components/portal/AuthCard";
 import { Field, FormError, Spinner, btnGhost, btnPrimary, inputClass } from "@/components/site/primitives";
-import { CardSkeleton, useProducts } from "@/components/site/ServiceCards";
+import { useProducts } from "@/components/site/ServiceCards";
+import { PaymentFormSkeleton, ProductCardsSkeleton, Sk, SkeletonRegion } from "@/components/ui/Skeleton";
 import { OptionCard, Stepper, WizardCard, type WizardStep } from "./Wizard";
 import { SlotPicker } from "./SlotPicker";
 
@@ -181,7 +182,7 @@ export default function CheckoutWizard({ kind }: { kind: "service" | "book" }) {
             )}
           >
             {loading ? (
-              <CardSkeleton count={1} />
+              <ProductCardsSkeleton count={1} />
             ) : (
               <div className="space-y-3" role="radiogroup">
                 {products.map((p) => (
@@ -487,7 +488,7 @@ export default function CheckoutWizard({ kind }: { kind: "service" | "book" }) {
 
         {step === "pay" && product && co.payment && (
           <WizardCard title={t("payment.title")} subtitle={t("payment.subtitle", { amount: formatMXN(co.payment.amount_cents) })}>
-            <Suspense fallback={<div className="h-80 animate-pulse rounded-3xl bg-secondary" aria-busy />}>
+            <Suspense fallback={<PaymentFormSkeleton />}>
               <PaymentStep
                 payment={co.payment}
                 name={`${contact.values.first_name} ${contact.values.last_name}`.trim()}
@@ -532,7 +533,15 @@ export default function CheckoutWizard({ kind }: { kind: "service" | "book" }) {
               {slot ? <p className="mt-5 rounded-2xl bg-white/10 px-4 py-3 text-sm">{formatWhen(slot)}</p> : null}
             </>
           ) : (
-            <div className="mt-4 h-24 animate-pulse rounded-2xl bg-white/10" />
+            <SkeletonRegion className="mt-3">
+              <Sk dark className="h-7 w-3/4" />
+              <Sk dark className="mt-2 h-4 w-1/3" />
+              <span className="mt-5 block space-y-2.5">
+                {[0, 1, 2].map((i) => (
+                  <Sk key={i} dark className={i === 2 ? "h-3.5 w-2/3" : "h-3.5 w-full"} />
+                ))}
+              </span>
+            </SkeletonRegion>
           )}
           <p className="mt-6 flex items-center gap-2 text-xs text-white/60">
             <Lock className="h-3.5 w-3.5" /> Stripe

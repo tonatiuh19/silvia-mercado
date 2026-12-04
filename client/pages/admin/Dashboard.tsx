@@ -5,6 +5,7 @@ import { PortalPage } from "@/components/portal/PortalShell";
 import { formatMXN } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchStats } from "@/store/slices/adminSlice";
+import { StatGridSkeleton } from "@/components/ui/Skeleton";
 
 export default function Dashboard() {
   const { t } = useTranslation();
@@ -27,16 +28,18 @@ export default function Dashboard() {
     : [];
   return (
     <PortalPage title={t("admin.nav.dashboard")}>
+      {!stats ? (
+        <StatGridSkeleton />
+      ) : (
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats
-          ? tiles.map(([k, v, to]) => (
+        {tiles.map(([k, v, to]) => (
               <Link key={k} to={to} className="min-w-0 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-border transition hover:ring-pink">
                 <p className="text-xs font-medium text-slate-500">{t(k)}</p>
                 <p className="mt-2 truncate font-display text-2xl font-bold text-navy sm:text-3xl">{v}</p>
               </Link>
-            ))
-          : Array.from({ length: 8 }, (_, i) => <div key={i} className="h-24 animate-pulse rounded-3xl bg-white" />)}
+            ))}
       </div>
+      )}
     </PortalPage>
   );
 }

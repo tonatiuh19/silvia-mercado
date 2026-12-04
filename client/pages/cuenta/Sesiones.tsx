@@ -6,6 +6,7 @@ import { btnSmall } from "@/components/site/primitives";
 import { formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMyBookings } from "@/store/slices/accountSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 export default function Sesiones() {
   const { t } = useTranslation();
@@ -17,7 +18,7 @@ export default function Sesiones() {
   return (
     <PortalPage title={t("account.nav.bookings")} actions={<Link to="/agendar" className={btnSmall}>{t("account.cardBooking")}</Link>}>
       {loadingBookings && !loadedBookings ? (
-        <div className="h-40 animate-pulse rounded-3xl bg-white" />
+        <ListSkeleton rows={3} actions={2} />
       ) : !bookings.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("account.bookingsEmpty")}</p>
       ) : (

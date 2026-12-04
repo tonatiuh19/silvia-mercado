@@ -10,6 +10,7 @@ import { renderMarkdown } from "@/lib/markdown";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { clearPost, deletePost, fetchAdminPost, savePost } from "@/store/slices/adminSlice";
 import { BLOG_CATEGORIES } from "@/pages/Blog";
+import { Sk, SkeletonRegion } from "@/components/ui/Skeleton";
 
 type Draft = Pick<BlogPost, "title" | "slug" | "excerpt" | "body_md" | "category" | "cover_url" | "cta" | "status">;
 const EMPTY: Draft = { title: "", slug: "", excerpt: "", body_md: "", category: "ahorro", cover_url: "", cta: "libro", status: "draft" };
@@ -20,7 +21,7 @@ export default function BlogEditor() {
   const isNew = id === "nuevo";
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
-  const { post, saving, error } = useAppSelector((s) => s.admin);
+  const { post, saving, error, loading, loaded } = useAppSelector((s) => s.admin);
   const [d, setD] = useState<Draft>(EMPTY);
   const [tab, setTab] = useState<"write" | "preview">("write");
 
@@ -39,6 +40,27 @@ export default function BlogEditor() {
     const r = await dispatch(savePost({ id: isNew ? null : Number(id), body: { ...d, cover_url: d.cover_url || null } }));
     if (savePost.fulfilled.match(r) && isNew) navigate(`/admin/blog/${r.payload.id}`, { replace: true });
   };
+
+  if (!isNew && post?.id !== Number(id)) {
+    const stillLoading = loading["admin/post"] || !loaded["admin/post"];
+    return (
+      <PortalPage title={t("admin.nav.blog")} actions={<Link to="/admin/blog" className={btnSmall}><ArrowLeft className="h-4 w-4" /> {t("admin.blog.back")}</Link>}>
+        {stillLoading ? (
+          <SkeletonRegion className="space-y-4 rounded-3xl bg-white p-5 ring-1 ring-border sm:p-6">
+            <Sk className="h-12 w-full rounded-2xl" />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Sk className="h-12 rounded-2xl" />
+              <Sk className="h-12 rounded-2xl" />
+            </div>
+            <Sk className="h-24 w-full rounded-2xl" />
+            <Sk className="h-72 w-full rounded-2xl" />
+          </SkeletonRegion>
+        ) : (
+          <FormError error={error ?? "errors.notFound"} />
+        )}
+      </PortalPage>
+    );
+  }
 
   return (
     <PortalPage

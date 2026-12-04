@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { formatShortDate } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMessages, patchContact, patchCorporate } from "@/store/slices/adminSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 const CONTACT_STATUSES: ContactMessage["status"][] = ["new", "replied", "archived"];
 const CORP_STATUSES: CorporateLead["status"][] = ["new", "quoted", "won", "lost", "archived"];
@@ -15,7 +16,7 @@ const CORP_STATUSES: CorporateLead["status"][] = ["new", "quoted", "won", "lost"
 export default function Mensajes() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { contact, corporate } = useAppSelector((s) => s.admin);
+  const { contact, corporate, loaded } = useAppSelector((s) => s.admin);
   const [tab, setTab] = useState<"contact" | "corporate">("contact");
   useEffect(() => {
     void dispatch(fetchMessages());
@@ -33,6 +34,9 @@ export default function Mensajes() {
         </div>
       }
     >
+      {!loaded["admin/messages"] ? (
+        <ListSkeleton rows={4} actions={1} />
+      ) : (
       <ul className="space-y-3">
         {(tab === "contact" ? contact : corporate).length === 0 ? <li className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.messages.empty")}</li> : null}
         {tab === "contact"
@@ -94,6 +98,7 @@ export default function Mensajes() {
               </li>
             ))}
       </ul>
+      )}
     </PortalPage>
   );
 }

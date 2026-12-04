@@ -6,11 +6,13 @@ import { btnSmall } from "@/components/site/primitives";
 import { formatShortDate } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchLeads } from "@/store/slices/adminSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 export default function Contactos() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const leads = useAppSelector((s) => s.admin.leads);
+  const loaded = useAppSelector((s) => s.admin.loaded);
   useEffect(() => {
     void dispatch(fetchLeads());
   }, [dispatch]);
@@ -23,7 +25,9 @@ export default function Contactos() {
         </a>
       }
     >
-      {!leads.length ? (
+      {!loaded["admin/leads"] ? (
+        <ListSkeleton rows={5} />
+      ) : !leads.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.leads.empty")}</p>
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-3xl bg-white ring-1 ring-border">

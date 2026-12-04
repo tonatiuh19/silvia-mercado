@@ -7,6 +7,7 @@ import { btnSmall } from "@/components/site/primitives";
 import { formatMXN, formatShortDate, formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMyOrders } from "@/store/slices/accountSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 export default function Pedidos() {
   const { t } = useTranslation();
@@ -23,7 +24,7 @@ export default function Pedidos() {
     <PortalPage title={t("account.nav.orders")}>
       {notice ? <p className="mb-4 rounded-2xl bg-pink-tint p-4 text-sm text-navy-950">{t(notice === "pendiente" ? "account.downloadPendingNotice" : "account.downloadExpired")}</p> : null}
       {loadingOrders && !loadedOrders ? (
-        <div className="h-40 animate-pulse rounded-3xl bg-white" />
+        <ListSkeleton rows={3} actions={2} />
       ) : !orders.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("account.ordersEmpty")}</p>
       ) : (

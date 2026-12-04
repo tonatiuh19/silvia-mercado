@@ -8,11 +8,13 @@ import { cn } from "@/lib/cn";
 import { formatShortDate } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchAdminPosts } from "@/store/slices/adminSlice";
+import { ListSkeleton } from "@/components/ui/Skeleton";
 
 export default function AdminBlog() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const posts = useAppSelector((s) => s.admin.posts);
+  const loaded = useAppSelector((s) => s.admin.loaded);
   useEffect(() => {
     void dispatch(fetchAdminPosts());
   }, [dispatch]);
@@ -25,7 +27,9 @@ export default function AdminBlog() {
         </Link>
       }
     >
-      {!posts.length ? (
+      {!loaded["admin/posts"] ? (
+        <ListSkeleton rows={4} />
+      ) : !posts.length ? (
         <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.blog.empty")}</p>
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-3xl bg-white ring-1 ring-border">

@@ -5,6 +5,7 @@ import { PortalPage } from "@/components/portal/PortalShell";
 import { Field, FormError, Spinner, btnPrimary, inputClass } from "@/components/site/primitives";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchSettings, saveSettings } from "@/store/slices/adminSlice";
+import { FormSkeleton } from "@/components/ui/Skeleton";
 
 const GROUPS: Array<{ key: string; fields: SettingKey[]; hint?: string }> = [
   { key: "contact", fields: ["whatsapp_number", "contact_email"] },
@@ -32,6 +33,18 @@ export default function Ajustes() {
     const id = window.setTimeout(() => setJustSaved(false), 2500);
     return () => window.clearTimeout(id);
   }, [savedAt]);
+
+  // Never show an editable, empty form before the real values arrive (a quick Save would blank them).
+  if (!settings)
+    return (
+      <PortalPage title={t("admin.nav.settings")}>
+        <FormError error={error} />
+        <div className="space-y-5">
+          <FormSkeleton fields={4} />
+          <FormSkeleton fields={2} />
+        </div>
+      </PortalPage>
+    );
 
   return (
     <PortalPage title={t("admin.nav.settings")}>

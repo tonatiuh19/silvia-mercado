@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { formatMXN } from "@/lib/format";
 import { useAppSelector } from "@/store/hooks";
 import { Reveal, btnPrimary } from "./primitives";
+import { ProductCardsSkeleton } from "@/components/ui/Skeleton";
 
 const ICONS: Record<string, LucideIcon> = { "svc-audit": BadgeCheck, "svc-wealth-plan": TrendingUp, "svc-vip": Crown };
 
@@ -24,20 +25,10 @@ export function PriceTag({ product, className }: { product: Product; className?:
   );
 }
 
-export function CardSkeleton({ count = 3 }: { count?: number }) {
-  return (
-    <div className="grid gap-6 lg:grid-cols-3" aria-busy>
-      {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="h-96 animate-pulse rounded-3xl bg-white/70 shadow-sm" />
-      ))}
-    </div>
-  );
-}
-
 export function ServiceCards() {
   const { t } = useTranslation();
   const { products, loading } = useProducts("service");
-  if (loading) return <CardSkeleton />;
+  if (loading) return <ProductCardsSkeleton />;
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       {products.map((s, i) => {
