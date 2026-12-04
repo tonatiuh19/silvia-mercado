@@ -249,7 +249,7 @@ export default function SiteLayout() {
         {t("common.skipToContent")}
       </a>
       <Header />
-      <main id="contenido" className="min-w-0 flex-1">
+      <main id="contenido" className="site-main min-w-0 flex-1">
         <Outlet />
       </main>
       <Footer />

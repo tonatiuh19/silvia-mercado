@@ -428,6 +428,13 @@
    .sk        one placeholder block: brand-tinted, soft shimmer sweep.
    .sk-region wraps a whole loading layout: invisible for the first 150 ms (fast loads never flicker),
               then fades in. Space is reserved the whole time, so nothing jumps when data lands. */
+/* The footer always sits below the fold: content fills at least one full screen (short pages
+   like the booking wizard included), so it's only reached by scrolling past the content. */
+.site-main {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
 .sk {
   position: relative;
   overflow: hidden;
