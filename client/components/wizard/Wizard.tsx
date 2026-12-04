@@ -55,7 +55,7 @@ export function Stepper({ steps, current, onJump }: { steps: WizardStep[]; curre
 export function WizardCard({ title, subtitle, children, footer }: { title: string; subtitle?: string; children: ReactNode; footer?: ReactNode }) {
   return (
     <section className="min-w-0 rounded-3xl bg-white p-5 shadow-xl shadow-navy/5 ring-1 ring-border sm:p-8">
-      <h2 className="font-display text-2xl font-semibold text-navy-950">{title}</h2>
+      <h2 data-step-title className="font-display text-2xl font-semibold text-navy-950 outline-none">{title}</h2>
       {subtitle ? <p className="mt-1 text-sm text-slate-600">{subtitle}</p> : null}
       <div className="mt-6">{children}</div>
       {footer ? <div className="wizard-actions mt-8">{footer}</div> : null}

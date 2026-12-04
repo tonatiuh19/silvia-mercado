@@ -10,6 +10,7 @@ import { formatWhen } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { cancelManagedBooking, fetchManageAvailability, fetchManagedBooking, rescheduleManagedBooking } from "@/store/slices/manageSlice";
 import { StatusCardSkeleton } from "@/components/ui/Skeleton";
+import { useStepScroll } from "@/lib/useStepScroll";
 
 /** Self-service link from the confirmation / reminder emails: reschedule or cancel (≥ 24 h before). */
 export default function Reserva() {
@@ -28,10 +29,12 @@ export default function Reserva() {
   const loadSlots = useCallback((from: string, days: number) => dispatch(fetchManageAvailability({ token, from, days })), [dispatch, token]);
 
   const b = m.data?.booking;
+  // View → reschedule / cancel → back to view after a change: keep the card's top in sight.
+  const cardTop = useStepScroll<HTMLDivElement>(b ? `${mode}|${b.starts_at}|${b.status}` : null);
   return (
     <section className="px-4 py-14 sm:px-6 sm:py-20">
       <PageMeta title={t("meta.manage.title")} description={t("meta.manage.description")} noIndex />
-      <div className="mx-auto max-w-2xl rounded-3xl bg-white p-6 shadow-xl ring-1 ring-border sm:p-10">
+      <div ref={cardTop} className="mx-auto max-w-2xl rounded-3xl bg-white p-6 shadow-xl ring-1 ring-border sm:p-10">
         {m.loading ? (
           <StatusCardSkeleton label={t("manage.loading")} />
         ) : !b ? (

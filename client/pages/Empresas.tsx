@@ -12,6 +12,7 @@ import { cn } from "@/lib/cn";
 import { corporateCompanySchema, corporateContactSchema, corporateProgramSchema } from "@/lib/validation";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { submitCorporate } from "@/store/slices/formsSlice";
+import { useStepScroll } from "@/lib/useStepScroll";
 
 const FORMATS: Array<{ key: CorporateFormat; icon: typeof Building2 }> = [
   { key: "presencial", icon: Building2 },
@@ -29,6 +30,8 @@ function CorporateWizard() {
   const topics = useList("corporate.topicList");
   const [step, setStep] = useState(0);
   const [website, setWebsite] = useState("");
+  // Next / back / jump and the final "thank you": gently back to the wizard's top.
+  const wizardTop = useStepScroll<HTMLDivElement>(state.done ? "done" : step);
 
   const company = useFormik({ initialValues: { company: "", employees_range: "", city: "" }, validationSchema: corporateCompanySchema, onSubmit: () => setStep(1) });
   const program = useFormik({ initialValues: { format: "" as CorporateFormat | "", topics: [] as string[], tentative_date: "", message: "" }, validationSchema: corporateProgramSchema, onSubmit: () => setStep(2) });
@@ -55,9 +58,9 @@ function CorporateWizard() {
 
   if (state.done) {
     return (
-      <div role="status" className="rounded-3xl bg-white p-8 text-center shadow-xl ring-1 ring-border">
+      <div ref={wizardTop} role="status" className="rounded-3xl bg-white p-8 text-center shadow-xl ring-1 ring-border">
         <CheckCircle2 className="mx-auto h-12 w-12 text-pink" />
-        <p className="mt-4 font-display text-2xl font-semibold text-navy-950">{t("corporate.wizard.doneTitle")}</p>
+        <p data-step-title className="mt-4 font-display text-2xl font-semibold text-navy-950 outline-none">{t("corporate.wizard.doneTitle")}</p>
         <p className="mt-2 text-slate-600">{t("corporate.wizard.doneText")}</p>
       </div>
     );
@@ -76,7 +79,7 @@ function CorporateWizard() {
   );
 
   return (
-    <div className="min-w-0">
+    <div ref={wizardTop} className="min-w-0">
       <Stepper steps={steps} current={step} onJump={setStep} />
       {step === 0 && (
         <WizardCard title={t("corporate.wizard.title")} subtitle={t("corporate.wizard.subtitle")}>

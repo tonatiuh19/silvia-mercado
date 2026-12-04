@@ -18,6 +18,7 @@ import { useProducts } from "@/components/site/ServiceCards";
 import { PaymentFormSkeleton, ProductCardsSkeleton, Sk, SkeletonRegion } from "@/components/ui/Skeleton";
 import { OptionCard, Stepper, WizardCard, type WizardStep } from "./Wizard";
 import { SlotPicker } from "./SlotPicker";
+import { useStepScroll } from "@/lib/useStepScroll";
 
 type StepKey = "choose" | "date" | "details" | "shipping" | "invoice" | "review" | "pay";
 
@@ -90,9 +91,8 @@ export default function CheckoutWizard({ kind }: { kind: "service" | "book" }) {
   const next = () => setStepIndex((i) => Math.min(i + 1, steps.length - 1));
   const back = () => setStepIndex((i) => Math.max(i - 1, 0));
 
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [stepIndex]);
+  // Each step change: gently back to the top of the wizard (not the page), focus the new step's title.
+  const wizardTop = useStepScroll<HTMLDivElement>(stepIndex);
 
   const loadSlots = useCallback((from: string, days: number) => sku && duration && dispatch(fetchAvailability({ sku, from, days })), [dispatch, duration, sku]);
 
@@ -164,7 +164,7 @@ export default function CheckoutWizard({ kind }: { kind: "service" | "book" }) {
 
   return (
     <div className="mx-auto grid max-w-6xl gap-8 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="min-w-0">
+      <div ref={wizardTop} className="min-w-0">
         {holdNotice ? (
           <p className="mb-5 rounded-2xl bg-pink-tint px-4 py-3 text-sm text-navy-950" role="status">
             {t("payment.holdExpired")}
