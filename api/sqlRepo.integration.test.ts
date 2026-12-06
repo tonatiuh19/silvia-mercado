@@ -5,9 +5,9 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "mysql2/promise";
-import { createPool, createSqlRepo, sha256, type Repo } from "./index";
+import { GRID, createPool, createSqlRepo, gridInMemory, sha256, type GridEntity, type Repo } from "./index";
 import { createIntegrationTestPool, purgeTestLeftovers, TEST_PREFIX } from "./testDbCleanup";
-import { futureWeekdaySlot } from "./testHelpers";
+import { futureWeekdaySlot, blogWrite } from "./testHelpers";
 
 const run = `${TEST_PREFIX}${Date.now()}-r-`;
 const email = (n: string) => `${run}${n}@example.com`;
@@ -196,13 +196,18 @@ describe("marketing + content", () => {
     expect((await repo.listTestimonials(true)).some((x) => x.id === t)).toBe(false); // no permission → never public
     expect(await repo.deleteTestimonial(t)).toBe(true);
     expect(await repo.deleteTestimonial(t)).toBe(false);
-    const post = { slug: `${run}post`, title: "Título", excerpt: "E", body_md: "x".repeat(70_000), category: "retiro" as const, cover_url: null, cta: "consulta" as const, status: "published" as const, published_at: now() };
+    const post = blogWrite({ slug: `${run}post`, title: "Título", body_html: `<p>${"x".repeat(70_000)}</p>`, category: "retiro", cta: "consulta", published_at: now(), tags: [{ slug: `${run}tag`, name: "Tema de prueba" }] });
     const id = await repo.createBlogPost(post);
-    expect((await repo.getBlogPostBySlug(post.slug))?.body_md.length).toBe(70_000); // MEDIUMTEXT
-    expect((await repo.listBlogPosts({ publishedOnly: true, category: "retiro", limit: 500 })).some((p) => p.id === id)).toBe(true);
-    expect((await repo.listBlogPosts({ publishedOnly: true, category: "ahorro", limit: 500 })).some((p) => p.id === id)).toBe(false);
+    const saved = (await repo.getBlogPostBySlug(post.slug))!;
+    expect(saved.body_html?.length).toBe(70_007); // MEDIUMTEXT
+    expect(saved.tags).toEqual([{ slug: `${run}tag`, name: "Tema de prueba" }]);
+    const vis = (o: object) => repo.listBlogPosts({ visibleAt: now(), limit: 500, ...o });
+    expect((await vis({ category: "retiro" })).rows.some((p) => p.id === id)).toBe(true);
+    expect((await vis({ category: "ahorro" })).rows.some((p) => p.id === id)).toBe(false);
+    expect((await vis({ tag: `${run}tag` })).rows.map((p) => p.id)).toEqual([id]);
+    expect((await vis({ q: "título" })).rows.some((p) => p.id === id)).toBe(true);
     expect(await repo.updateBlogPost(id, { ...post, status: "draft", published_at: null })).toBe(true);
-    expect((await repo.listBlogPosts({ publishedOnly: true, limit: 500 })).some((p) => p.id === id)).toBe(false);
+    expect((await vis({})).rows.some((p) => p.id === id)).toBe(false);
     expect(await repo.deleteBlogPost(id)).toBe(true);
     expect(await repo.getBlogPost(id)).toBeNull();
   });
@@ -293,5 +298,77 @@ describe("admins (staff)", () => {
     await repo.createAdminSession({ admin_id: a.id, token_hash: t2, expires_at: exp, ip: null, ua: null });
     await repo.deleteAdminSession(t2);
     expect(await repo.getSessionAdmin(t2, now())).toBeNull();
+  });
+});
+
+describe("admin grids on TiDB", () => {
+  it("every entity × every sort key × both directions × every filter value runs (valid SQL, sane paging)", async () => {
+    const now = new Date().toISOString();
+    for (const [entity, spec] of Object.entries(GRID) as Array<[GridEntity, (typeof GRID)[GridEntity]]>) {
+      for (const sort of Object.keys(spec.sorts))
+        for (const dir of ["asc", "desc"] as const) {
+          const r = await repo.grid(entity, { q: "", filters: {}, sort, dir, limit: 3, offset: 0, now });
+          expect(r.rows.length, `${entity} ${sort} ${dir}`).toBeLessThanOrEqual(3);
+          expect(r.total).toBeGreaterThanOrEqual(r.rows.length);
+        }
+      for (const [k, f] of Object.entries(spec.filters)) {
+        const values = f.values.length ? f.values : ["2026-01-01"];
+        for (const v of values) await repo.grid(entity, { q: "zz%_'\\", filters: { [k]: v }, sort: "", dir: "desc", limit: 2, offset: 0, now });
+      }
+    }
+  });
+
+  it("TiDB and the in-memory engine agree (search, filters, sort, pages, LIKE wildcards literal)", async () => {
+    for (let i = 0; i < 12; i++) {
+      await repo.createLead({ email: email(`grid${String(i).padStart(2, "0")}`), first_name: i % 3 ? "Ana" : "Ana_100%", source: i % 2 ? "newsletter" : "free_chapter", status: i % 4 ? "confirmed" : "pending", confirm_token_hash: null, unsubscribe_token: `${run}${i}`.slice(-32), confirmed_at: null, ip: null });
+    }
+    const now = new Date().toISOString();
+    const base = { q: `${run}grid`, filters: {}, sort: "email", dir: "asc" as const, limit: 5, offset: 0, now };
+    const sql = await repo.grid("leads", base);
+    expect(sql.total).toBe(12);
+    const mine = (await repo.grid("leads", { ...base, limit: 100 })).rows;
+    for (const q of [base, { ...base, offset: 5 }, { ...base, offset: 10 }, { ...base, filters: { source: "newsletter", status: "confirmed" } }, { ...base, sort: "email", dir: "desc" as const }]) {
+      const a = await repo.grid("leads", q);
+      const b = gridInMemory("leads", mine, q);
+      expect(a.rows.map((r) => r.email)).toEqual(b.rows.map((r: any) => r.email));
+      expect(a.total).toBe(b.total);
+    }
+    expect((await repo.grid("leads", { ...base, q: "ana_100%", limit: 100 })).rows.filter((r) => r.email.startsWith(run))).toHaveLength(4);
+    expect((await repo.grid("leads", { ...base, q: `${run}grid0_`, limit: 100 })).total).toBe(0); // "_" literal
+  });
+});
+
+describe("blog v2 on TiDB", () => {
+  it("tags, related posts, revisions (trimmed), slug redirects (no loops), scheduled publishing, media", async () => {
+    const t = (n: string) => ({ slug: `${run}${n}`, name: `${run}${n}` });
+    const a = await repo.createBlogPost(blogWrite({ slug: `${run}a`, title: "A", published_at: now(), tags: [t("x"), t("y")] }));
+    const b = await repo.createBlogPost(blogWrite({ slug: `${run}b`, title: "B", published_at: now(), tags: [t("x")] }));
+    await repo.createBlogPost(blogWrite({ slug: `${run}c`, title: "C", published_at: now(), category: "retiro" }));
+    const rel = await repo.relatedBlogPosts({ id: a, category: "ahorro", tags: [t("x"), t("y")] }, now(), 50);
+    expect(rel[0].id).toBe(b); // shared tag wins
+    expect((await repo.listBlogTags(now())).find((x) => x.slug === `${run}x`)?.count).toBe(2);
+
+    for (let i = 0; i < 4; i++) await repo.addBlogRevision(a, { title: `v${i}` }, null, 3);
+    const revs = await repo.listBlogRevisions(a);
+    expect(revs.map((r) => r.snapshot.title)).toEqual(["v3", "v2", "v1"]);
+    expect((await repo.getBlogRevision(revs[0].id))?.post_id).toBe(a);
+
+    await repo.recordSlugChange(`${run}a`, `${run}a2`, a);
+    expect(await repo.getSlugRedirect(`${run}a`)).toBe(a);
+    await repo.recordSlugChange(`${run}a2`, `${run}a`, a); // renamed back
+    expect(await repo.getSlugRedirect(`${run}a`)).toBeNull();
+    expect(await repo.getSlugRedirect(`${run}a2`)).toBe(a);
+
+    const due = new Date(Date.now() - 60_000).toISOString();
+    const s = await repo.createBlogPost(blogWrite({ slug: `${run}s`, title: "S", status: "scheduled", scheduled_at: due, published_at: due }));
+    expect((await repo.listBlogPosts({ visibleAt: now(), limit: 1000 })).rows.some((p) => p.id === s)).toBe(true); // visible once due
+    expect(await repo.publishDueBlogPosts(now())).toBeGreaterThanOrEqual(1);
+    expect((await repo.getBlogPost(s))?.status).toBe("published");
+
+    const sha = `${run}`.padEnd(40, "0").slice(0, 40);
+    const m = await repo.createMedia({ sha, base_url: "https://blob.test/x-w1200.webp", variants: [{ w: 640, url: "https://blob.test/x-w640.webp" }, { w: 1200, url: "https://blob.test/x-w1200.webp" }], og_url: "https://blob.test/x-og.jpg", width: 2000, height: 1000, bytes: 1234, alt: "Ñandú" }, null);
+    expect(await repo.getMediaBySha(sha)).toMatchObject({ id: m.id, variants: [{ w: 640 }, { w: 1200 }], alt: "Ñandú" });
+    expect((await repo.listMedia(5)).some((x) => x.id === m.id)).toBe(true);
+    await pool.query("DELETE FROM media WHERE sha = ?", [sha]);
   });
 });

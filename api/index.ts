@@ -21,8 +21,16 @@ import rateLimit from "express-rate-limit";
 import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from "mysql2/promise";
 import { Resend } from "resend";
 import Stripe from "stripe";
+import sanitizeHtml from "sanitize-html";
+import sharp from "sharp";
+import { put as blobPut } from "@vercel/blob";
 import type {
   Actor,
+  BlogRevision,
+  BlogListResponse,
+  BlogTag,
+  MediaImage,
+  TocItem,
   AdminMember,
   AdminRole,
   AdminOrderPatch,
@@ -489,28 +497,178 @@ export function validateCorporate(raw: any): Valid<CorporateRequest> {
   return { ok: true, value: v };
 }
 
-export function validateBlogPost(raw: any): Valid<Omit<BlogPost, "id" | "updated_at" | "published_at"> & { published_at: string | null }> {
+// ─── Blog content pipeline ───────────────────────────────────────────────────
+/**
+ * Post HTML from the rich editor is untrusted: it's sanitized on every save with a strict allow-list.
+ * No inline styles, no <span>, no data: URLs, only YouTube iframes (forced to youtube-nocookie), links get
+ * safe rel/target, and callouts are the only classes. Headings get ids for the table of contents.
+ */
+const YOUTUBE_ID = /^[\w-]{11}$/;
+export function youtubeId(url: string): string | null {
+  const s = String(url || "").trim();
+  if (YOUTUBE_ID.test(s)) return s;
+  try {
+    const u = new URL(s);
+    const host = u.hostname.replace(/^www\.|^m\./, "");
+    if (host === "youtu.be") return YOUTUBE_ID.test(u.pathname.slice(1)) ? u.pathname.slice(1) : null;
+    if (!["youtube.com", "youtube-nocookie.com"].includes(host)) return null;
+    const v = u.searchParams.get("v");
+    if (v && YOUTUBE_ID.test(v)) return v;
+    const m = /^\/(embed|shorts|live)\/([\w-]{11})/.exec(u.pathname);
+    return m ? m[2] : null;
+  } catch {
+    return null;
+  }
+}
+
+const isSiteUrl = (href: string) => href.startsWith("/") || /^https:\/\/(www\.)?silviamercadofinanzas\.com(\/|$)/.test(href);
+/** Images: https only, or a same-site path (never protocol-relative, never data:). */
+const safeImgSrc = (src: string) => /^https:\/\//.test(src) || (src.startsWith("/") && !src.startsWith("//"));
+
+const RICH_HTML: sanitizeHtml.IOptions = {
+  allowedTags: ["p", "br", "hr", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "mark", "code", "a", "ul", "ol", "li", "blockquote", "figure", "figcaption", "img", "table", "thead", "tbody", "tr", "th", "td", "iframe", "aside"],
+  allowedAttributes: {
+    a: ["href", "target", "rel"],
+    img: ["src", "srcset", "sizes", "alt", "width", "height", "loading", "decoding"],
+    iframe: ["src", "title", "allowfullscreen", "loading", "allow", "width", "height"],
+    th: ["colspan", "rowspan", "scope"],
+    td: ["colspan", "rowspan"],
+    aside: ["class", "data-callout"],
+  },
+  allowedClasses: { aside: ["callout", "callout-tip", "callout-warning", "callout-info"] },
+  allowedSchemes: ["https", "http", "mailto"],
+  allowedSchemesByTag: { img: ["https"], iframe: ["https"] },
+  allowedIframeHostnames: ["www.youtube-nocookie.com"],
+  allowProtocolRelative: false,
+  transformTags: {
+    b: "strong",
+    i: "em",
+    a: (tag, attribs) => {
+      const href = String(attribs.href || "").trim();
+      const attrs: Record<string, string> = !href || /^javascript:/i.test(href) ? {} : isSiteUrl(href) ? { href } : { href, target: "_blank", rel: "noopener noreferrer nofollow" };
+      return { tagName: "a", attribs: attrs };
+    },
+    iframe: (_tag, attribs) => {
+      const id = youtubeId(String(attribs.src || ""));
+      const attrs: Record<string, string> = id ? { src: `https://www.youtube-nocookie.com/embed/${id}`, title: String(attribs.title || "Video de YouTube").slice(0, 120), loading: "lazy", allowfullscreen: "", allow: "accelerometer; encrypted-media; gyroscope; picture-in-picture" } : {};
+      return { tagName: "iframe", attribs: attrs };
+    },
+    img: (_tag, attribs) => {
+      const src = String(attribs.src || "");
+      if (!safeImgSrc(src)) return { tagName: "img", attribs: {} };
+      const out: Record<string, string> = { src, alt: String(attribs.alt ?? "").slice(0, 200), loading: "lazy", decoding: "async" };
+      for (const k of ["srcset", "sizes", "width", "height"] as const) if (attribs[k]) out[k] = String(attribs[k]);
+      if (out.srcset && !out.srcset.split(",").every((part) => safeImgSrc(part.trim().split(/\s+/)[0]))) delete out.srcset;
+      return { tagName: "img", attribs: out };
+    },
+  },
+  // Drop media that lost their source, and empty wrappers left behind.
+  exclusiveFilter: (frame) => (frame.tag === "iframe" && !frame.attribs.src) || (frame.tag === "img" && !frame.attribs.src) || (frame.tag === "a" && !frame.attribs.href && !frame.text.trim()),
+};
+
+/** Text only (entities decoded): for word counts, search, descriptions. */
+export function htmlToText(html: string): string {
+  return sanitizeHtml(String(html || "").replace(/<\/(p|h\d|li|blockquote|figcaption|td|th)>/gi, " ").replace(/<br\s*\/?>/gi, " "), { allowedTags: [], allowedAttributes: {} })
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Sanitize, give h2/h3 unique ids, and build the table of contents. */
+export function preparePostHtml(raw: string): { html: string; toc: TocItem[]; words: number; minutes: number } {
+  const clean = sanitizeHtml(String(raw || "").slice(0, 400_000), RICH_HTML).replace(/<p>\s*<\/p>/g, "");
+  const toc: TocItem[] = [];
+  const used = new Set<string>();
+  const html = clean.replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (_m, level: string, inner: string) => {
+    const text = htmlToText(inner);
+    const base = slugify(text).slice(0, 60) || "seccion";
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+    used.add(id);
+    toc.push({ id, text, level: Number(level) as 2 | 3 });
+    return `<h${level} id="${id}">${inner}</h${level}>`;
+  });
+  const words = htmlToText(html).split(" ").filter(Boolean).length;
+  return { html, toc, words, minutes: Math.max(1, Math.round(words / 200)) };
+}
+
+export function normalizeTags(raw: unknown): Array<{ slug: string; name: string }> {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = new Map<string, string>();
+  for (const t of list) {
+    const name = clampText(t, 40).replace(/\s+/g, " ");
+    const slug = slugify(name).slice(0, 60);
+    if (name.length >= 2 && slug && !out.has(slug)) out.set(slug, name);
+  }
+  return [...out.entries()].slice(0, 8).map(([slug, name]) => ({ slug, name }));
+}
+
+export type BlogWrite = {
+  slug: string;
+  title: string;
+  excerpt: string;
+  body_html: string;
+  category: BlogCategory;
+  cover_url: string | null;
+  cover_alt: string | null;
+  cover_media_id: number | null;
+  cta: BlogCta;
+  status: BlogStatus;
+  scheduled_at: string | null;
+  seo_title: string | null;
+  seo_description: string | null;
+  focus_keyword: string | null;
+  word_count: number;
+  reading_minutes: number;
+  tags: Array<{ slug: string; name: string }>;
+};
+
+export function validateBlogPost(raw: any, now = new Date()): Valid<BlogWrite> {
   const cats: BlogCategory[] = ["ahorro", "inversion", "deudas", "retiro", "habitos"];
   const ctas: BlogCta[] = ["libro", "consulta", "capitulo"];
   const title = clampText(raw?.title, 200);
   const slug = slugify(raw?.slug || title);
-  const status: BlogStatus = raw?.status === "published" ? "published" : "draft";
-  const v = {
+  const status: BlogStatus = raw?.status === "published" || raw?.status === "scheduled" ? raw.status : "draft";
+  const body = preparePostHtml(String(raw?.body_html ?? ""));
+  const opt = (v: unknown, max: number) => clampText(v, max) || null;
+  const v: BlogWrite = {
     slug,
     title,
     excerpt: clampText(raw?.excerpt, 400),
-    body_md: String(raw?.body_md ?? "").slice(0, 200_000),
+    body_html: body.html,
     category: raw?.category as BlogCategory,
-    cover_url: clampText(raw?.cover_url, 500) || null,
+    cover_url: opt(raw?.cover_url, 500),
+    cover_alt: opt(raw?.cover_alt, 200),
+    cover_media_id: Number.isInteger(raw?.cover_media_id) && raw.cover_media_id > 0 ? raw.cover_media_id : null,
     cta: (ctas.includes(raw?.cta) ? raw.cta : "libro") as BlogCta,
     status,
-    published_at: status === "published" ? new Date().toISOString() : null,
+    scheduled_at: null,
+    seo_title: opt(raw?.seo_title, 70),
+    seo_description: opt(raw?.seo_description, 170),
+    focus_keyword: opt(raw?.focus_keyword, 80),
+    word_count: body.words,
+    reading_minutes: body.minutes,
+    tags: normalizeTags(raw?.tags),
   };
   if (!v.title || !v.slug) return { ok: false, error: "validation.titleRequired" };
-  if (!v.excerpt) return { ok: false, error: "validation.excerptRequired" };
-  if (!v.body_md.trim()) return { ok: false, error: "validation.bodyRequired" };
   if (!cats.includes(v.category)) return { ok: false, error: "validation.category" };
-  if (v.cover_url && !/^https:\/\//.test(v.cover_url) && !v.cover_url.startsWith("/images/")) return { ok: false, error: "validation.url" };
+  if (v.cover_url && !safeImgSrc(v.cover_url)) return { ok: false, error: "validation.url" };
+  if (status === "draft") return { ok: true, value: v }; // drafts may be incomplete (autosave)
+  // Going live: complete, and every image described (accessibility + image SEO).
+  if (!v.excerpt) return { ok: false, error: "validation.excerptRequired" };
+  if (body.words < 30) return { ok: false, error: "validation.bodyRequired" };
+  if ((v.cover_url || v.cover_media_id) && !v.cover_alt) return { ok: false, error: "validation.coverAlt" };
+  if (/<img(?![^>]*\balt="[^"]+")[^>]*>/.test(v.body_html)) return { ok: false, error: "validation.imageAlt" };
+  if (status === "scheduled") {
+    const at = new Date(String(raw?.scheduled_at || ""));
+    if (Number.isNaN(at.getTime()) || at.getTime() < now.getTime() + 60_000 || at.getTime() > now.getTime() + 366 * 86400_000) return { ok: false, error: "validation.scheduledAt" };
+    v.scheduled_at = at.toISOString();
+  }
   return { ok: true, value: v };
 }
 
@@ -1018,6 +1176,11 @@ export type DownloadTokenRow = { id: number; order_id: number; token_hash: strin
 
 export type LeadRow = Lead & { confirm_token_hash: string | null; unsubscribe_token: string; nurture_last_at: string | null; unsubscribed_at: string | null };
 
+// ─── Admin grids (server-side search / filter / sort / pages) ────────────────
+export type GridEntity = "orders" | "bookings" | "leads" | "contact" | "corporate" | "posts" | "testimonials" | "coupons" | "admins";
+export type GridQuery = { q: string; filters: Record<string, string>; sort: string; dir: "asc" | "desc"; limit: number; offset: number; now: string };
+export type GridPage<T = any> = { rows: T[]; total: number };
+
 export interface Repo {
   // users + passwordless auth
   getUserByEmail(email: string): Promise<UserRow | null>;
@@ -1033,6 +1196,8 @@ export interface Repo {
   getSessionUser(tokenHash: string, nowIso: string): Promise<UserRow | null>;
   deleteSession(tokenHash: string): Promise<void>;
   purgeExpiredAuth(nowIso: string): Promise<void>;
+  /** One page of an admin list, filtered / searched / sorted on the server (spec: GRID). */
+  grid(entity: GridEntity, query: GridQuery): Promise<GridPage>;
   // Staff (table admins + admin_otp_codes + admin_sessions)
   getAdminByEmail(email: string): Promise<AdminRow | null>;
   getAdminById(id: number): Promise<AdminRow | null>;
@@ -1112,12 +1277,26 @@ export interface Repo {
   createTestimonial(t: Omit<Testimonial, "id">): Promise<number>;
   updateTestimonial(id: number, t: Omit<Testimonial, "id">): Promise<boolean>;
   deleteTestimonial(id: number): Promise<boolean>;
-  listBlogPosts(opts: { publishedOnly: boolean; category?: BlogCategory; limit?: number }): Promise<BlogPostSummary[]>;
-  getBlogPostBySlug(slug: string): Promise<BlogPost | null>;
-  getBlogPost(id: number): Promise<BlogPost | null>;
-  createBlogPost(p: Omit<BlogPost, "id" | "updated_at">): Promise<number>;
-  updateBlogPost(id: number, p: Omit<BlogPost, "id" | "updated_at">): Promise<boolean>;
+  /** Public listing: visible posts (published, or scheduled and due), newest first, with search / filters / pages. */
+  listBlogPosts(opts: { visibleAt: string; category?: BlogCategory; tag?: string; q?: string; limit: number; offset?: number }): Promise<{ rows: BlogSummaryRow[]; total: number }>;
+  getBlogPostBySlug(slug: string): Promise<BlogPostRow | null>;
+  getBlogPost(id: number): Promise<BlogPostRow | null>;
+  createBlogPost(p: BlogWrite & { published_at: string | null }): Promise<number>;
+  updateBlogPost(id: number, p: BlogWrite & { published_at: string | null }): Promise<boolean>;
   deleteBlogPost(id: number): Promise<boolean>;
+  relatedBlogPosts(post: { id: number; category: BlogCategory; tags: BlogTag[] }, visibleAt: string, limit: number): Promise<BlogSummaryRow[]>;
+  listBlogTags(visibleAt: string): Promise<Array<BlogTag & { count: number }>>;
+  addBlogRevision(postId: number, snapshot: Record<string, unknown>, adminId: number | null, keep: number): Promise<void>;
+  listBlogRevisions(postId: number): Promise<BlogRevisionRow[]>;
+  getBlogRevision(id: number): Promise<BlogRevisionRow | null>;
+  /** Old slug → post (renamed posts 301). Renaming back to an old slug drops that redirect (no loops). */
+  recordSlugChange(oldSlug: string, newSlug: string, postId: number): Promise<void>;
+  getSlugRedirect(slug: string): Promise<number | null>;
+  publishDueBlogPosts(nowIso: string): Promise<number>;
+  getMediaBySha(sha: string): Promise<MediaRow | null>;
+  getMedia(id: number): Promise<MediaRow | null>;
+  createMedia(m: Omit<MediaRow, "id" | "created_at">, createdBy: number | null): Promise<MediaRow>;
+  listMedia(limit: number): Promise<MediaRow[]>;
   // coupons
   listCoupons(): Promise<Coupon[]>;
   getCoupon(id: number): Promise<Coupon | null>;
@@ -1318,19 +1497,83 @@ function mapLead(r: RowDataPacket): LeadRow {
   };
 }
 
-function mapBlog(r: RowDataPacket): BlogPost {
+/** A blog post as stored (bodies raw; the DTO adds sanitized HTML, toc and cover image). */
+export type BlogPostRow = {
+  id: number;
+  slug: string;
+  title: string;
+  excerpt: string;
+  body_md: string;
+  body_html: string | null;
+  category: BlogCategory;
+  cover_url: string | null;
+  cover_alt: string | null;
+  cover_media_id: number | null;
+  cta: BlogCta;
+  status: BlogStatus;
+  published_at: string | null;
+  scheduled_at: string | null;
+  updated_at: string;
+  seo_title: string | null;
+  seo_description: string | null;
+  focus_keyword: string | null;
+  word_count: number;
+  reading_minutes: number;
+  tags: BlogTag[];
+};
+export type BlogSummaryRow = Omit<BlogPostRow, "body_md" | "body_html">;
+export type MediaRow = { id: number; sha: string; base_url: string; variants: Array<{ w: number; url: string }>; og_url: string | null; width: number; height: number; bytes: number; alt: string | null; created_at: string };
+export type BlogRevisionRow = { id: number; post_id: number; snapshot: Record<string, unknown>; admin_id: number | null; admin_name: string | null; created_at: string };
+
+function mapBlog(r: RowDataPacket): BlogPostRow {
   return {
     id: Number(r.id),
     slug: r.slug,
     title: r.title,
     excerpt: r.excerpt,
     body_md: r.body_md ?? "",
+    body_html: r.body_html ?? null,
     category: r.category,
-    cover_url: r.cover_url,
+    cover_url: r.cover_url ?? null,
+    cover_alt: r.cover_alt ?? null,
+    cover_media_id: r.cover_media_id == null ? null : Number(r.cover_media_id),
     cta: r.cta,
     status: r.status,
     published_at: toIso(r.published_at),
+    scheduled_at: toIso(r.scheduled_at),
     updated_at: toIso(r.updated_at)!,
+    seo_title: r.seo_title ?? null,
+    seo_description: r.seo_description ?? null,
+    focus_keyword: r.focus_keyword ?? null,
+    word_count: Number(r.word_count ?? 0),
+    reading_minutes: Number(r.reading_minutes ?? 1),
+    tags: [],
+  };
+}
+
+function mapMedia(r: RowDataPacket): MediaRow {
+  return { id: Number(r.id), sha: r.sha, base_url: r.base_url, variants: json<Array<{ w: number; url: string }>>(r.variants, []), og_url: r.og_url ?? null, width: Number(r.width), height: Number(r.height), bytes: Number(r.bytes), alt: r.alt ?? null, created_at: toIso(r.created_at)! };
+}
+
+function mapContact(r: RowDataPacket): ContactMessage {
+  return { id: Number(r.id), name: r.name, email: r.email, phone: r.phone || undefined, topic: r.topic, message: r.message, status: r.status, created_at: toIso(r.created_at)! };
+}
+
+function mapCorporate(r: RowDataPacket): CorporateLead {
+  return {
+    id: Number(r.id),
+    company: r.company,
+    contact_name: r.contact_name,
+    email: r.email,
+    phone: r.phone || undefined,
+    employees_range: r.employees_range,
+    format: r.format,
+    topics: json<string[]>(r.topics_json, []),
+    tentative_date: r.tentative || undefined,
+    city: r.city,
+    message: r.message || undefined,
+    status: r.status,
+    created_at: toIso(r.created_at)!,
   };
 }
 
@@ -1363,9 +1606,198 @@ const same = (v: unknown) => v;
 const dt = (v: string | null) => toSqlDate(v);
 const b01 = (v: boolean) => (v ? 1 : 0);
 
+
+/**
+ * Admin grid specs: ONE definition per list drives the TiDB query (sql) and the in-memory test repo
+ * (field / test), so both behave the same. Only whitelisted filters and sort keys exist; anything
+ * else in the query string is ignored. Search = case-insensitive "contains" over the listed columns.
+ */
+type GridFilter = { values: readonly string[]; sql: (v: string, now: string) => [string, unknown[]]; test: (row: any, v: string, now: string) => boolean };
+export type GridSpec = {
+  from: string;
+  /** Primary key column for the stable tie-break (qualified when the query joins tables). */
+  idCol?: string;
+  map: (r: RowDataPacket) => any;
+  search: Array<[sql: string, field: (row: any) => string | null | undefined]>;
+  filters: Record<string, GridFilter>;
+  /** Applied when the filter isn't in the query (e.g. orders hide abandoned checkouts by default). */
+  defaults?: Record<string, string>;
+  sorts: Record<string, [sql: string, field: (row: any) => string | number | null]>;
+  defaultSort: [string, "asc" | "desc"] | ((filters: Record<string, string>) => [string, "asc" | "desc"]);
+};
+const eq = (col: string, field: string, values: readonly string[]): GridFilter => ({ values, sql: (v) => [`${col} = ?`, [v]], test: (r, v) => String(r[field]) === v });
+const yesNo = (col: string, field: string): GridFilter => ({ values: ["yes", "no"], sql: (v) => [`${col} = ?`, [v === "yes" ? 1 : 0]], test: (r, v) => Boolean(r[field]) === (v === "yes") });
+const SOLD: OrderStatus[] = ["paid", "fulfilled", "shipped", "refunded", "cancelled"];
+const ORDER_STATUSES = ["pending", "paid", "fulfilled", "shipped", "cancelled", "refunded", "expired"] as const;
+const t0 = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() : 0);
+
+export const GRID: Record<GridEntity, GridSpec> = {
+  orders: {
+    from: "SELECT o.* FROM orders o",
+    idCol: "o.id",
+    map: (r) => mapOrder(r),
+    search: [["o.order_number", (r) => r.order_number], ["o.contact_name", (r) => r.contact_name], ["o.contact_email", (r) => r.contact_email], ["o.coupon_code", (r) => r.coupon_code]],
+    filters: {
+      status: {
+        values: ["sold", "all", ...ORDER_STATUSES, "to_ship", "invoice_pending"],
+        sql: (v) =>
+          v === "all" ? ["1 = 1", []]
+          : v === "sold" ? [`o.status IN (${SOLD.map(() => "?").join(",")})`, SOLD]
+          : v === "to_ship" ? ["o.status = 'paid' AND o.ship_street IS NOT NULL", []]
+          : v === "invoice_pending" ? ["o.needs_invoice = 1 AND o.invoice_sent_at IS NULL AND o.status IN ('paid','fulfilled','shipped')", []]
+          : ["o.status = ?", [v]],
+        test: (r, v) =>
+          v === "all" ? true
+          : v === "sold" ? SOLD.includes(r.status)
+          : v === "to_ship" ? r.status === "paid" && Boolean(r.shipping)
+          : v === "invoice_pending" ? Boolean(r.needs_invoice) && !r.invoice_sent_at && ["paid", "fulfilled", "shipped"].includes(r.status)
+          : r.status === v,
+      },
+      kind: eq("o.kind", "kind", ["book", "service"]),
+      from: { values: [], sql: (v) => ["o.created_at >= ?", [toSqlDate(zonedToUtc(v, "00:00").toISOString())]], test: (r, v) => t0(r.created_at) >= zonedToUtc(v, "00:00").getTime() },
+      to: { values: [], sql: (v) => ["o.created_at < ?", [toSqlDate(zonedToUtc(addDaysToDate(v, 1), "00:00").toISOString())]], test: (r, v) => t0(r.created_at) < zonedToUtc(addDaysToDate(v, 1), "00:00").getTime() },
+    },
+    defaults: { status: "sold" },
+    sorts: { created_at: ["o.created_at", (r) => t0(r.created_at)], total: ["o.total_cents", (r) => r.total_cents], number: ["o.order_number", (r) => r.order_number], status: ["o.status", (r) => r.status], customer: ["o.contact_name", (r) => r.contact_name?.toLowerCase() ?? ""] },
+    defaultSort: ["created_at", "desc"],
+  },
+  bookings: {
+    from: BOOKING_SELECT,
+    idCol: "b.id",
+    map: (r) => mapBooking(r),
+    search: [["u.email", (r) => r.customer_email], ["u.first_name", (r) => r.customer_name], ["u.last_name", (r) => r.customer_name], ["p.name", (r) => r.product_name]],
+    filters: {
+      scope: {
+        values: ["upcoming", "past", "all"],
+        sql: (v, now) => (v === "upcoming" ? ["b.starts_at >= ? AND b.status = 'confirmed'", [toSqlDate(now)]] : v === "past" ? ["b.starts_at < ? AND b.status IN ('confirmed','completed','cancelled','no_show')", [toSqlDate(now)]] : ["b.status IN ('confirmed','completed','cancelled','no_show')", []]),
+        test: (r, v, now) => (v === "upcoming" ? t0(r.starts_at) >= t0(now) && r.status === "confirmed" : v === "past" ? t0(r.starts_at) < t0(now) && ["confirmed", "completed", "cancelled", "no_show"].includes(r.status) : ["confirmed", "completed", "cancelled", "no_show"].includes(r.status)),
+      },
+      status: eq("b.status", "status", ["confirmed", "completed", "cancelled", "no_show"]),
+    },
+    defaults: { scope: "upcoming" },
+    sorts: { starts_at: ["b.starts_at", (r) => t0(r.starts_at)], created_at: ["b.created_at", (r) => t0(r.created_at)], customer: ["u.first_name", (r) => r.customer_name?.toLowerCase() ?? ""], status: ["b.status", (r) => r.status] },
+    defaultSort: (f) => ["starts_at", f.scope === "upcoming" ? "asc" : "desc"],
+  },
+  leads: {
+    from: "SELECT * FROM leads",
+    map: (r) => mapLead(r),
+    search: [["email", (r) => r.email], ["first_name", (r) => r.first_name]],
+    filters: { source: eq("source", "source", ["free_chapter", "newsletter", "checkout", "contact", "coming_soon"]), status: eq("status", "status", ["pending", "confirmed", "unsubscribed"] satisfies readonly LeadStatus[]) },
+    sorts: { created_at: ["created_at", (r) => t0(r.created_at)], email: ["email", (r) => r.email], step: ["nurture_step", (r) => r.nurture_step] },
+    defaultSort: ["created_at", "desc"],
+  },
+  contact: {
+    from: "SELECT * FROM contact_messages",
+    map: (r) => mapContact(r),
+    search: [["name", (r) => r.name], ["email", (r) => r.email], ["message", (r) => r.message]],
+    filters: { status: eq("status", "status", ["new", "replied", "archived"]), topic: eq("topic", "topic", ["consulta", "libro", "empresas", "otro"] satisfies readonly ContactTopic[]) },
+    sorts: { created_at: ["created_at", (r) => t0(r.created_at)], name: ["name", (r) => r.name?.toLowerCase() ?? ""], status: ["status", (r) => r.status] },
+    defaultSort: ["created_at", "desc"],
+  },
+  corporate: {
+    from: "SELECT *, DATE_FORMAT(tentative_date, '%Y-%m-%d') AS tentative FROM corporate_requests",
+    map: (r) => mapCorporate(r),
+    search: [["company", (r) => r.company], ["contact_name", (r) => r.contact_name], ["email", (r) => r.email], ["city", (r) => r.city]],
+    filters: { status: eq("status", "status", ["new", "quoted", "won", "lost", "archived"]), format: eq("format", "format", ["presencial", "en_linea", "platica", "multisesion"] satisfies readonly CorporateFormat[]), size: eq("employees_range", "employees_range", ["1-50", "51-200", "201-500", "500+"] satisfies readonly EmployeesRange[]) },
+    sorts: { created_at: ["created_at", (r) => t0(r.created_at)], company: ["company", (r) => r.company?.toLowerCase() ?? ""], status: ["status", (r) => r.status] },
+    defaultSort: ["created_at", "desc"],
+  },
+  posts: {
+    from: "SELECT id, slug, title, excerpt, '' AS body_md, NULL AS body_html, category, cover_url, cover_alt, cover_media_id, cta, status, published_at, scheduled_at, updated_at, seo_title, seo_description, focus_keyword, word_count, reading_minutes FROM blog_posts",
+    map: (r) => { const { body_md: _b, body_html: _h, ...p } = mapBlog(r); return p; },
+    search: [["title", (r) => r.title], ["slug", (r) => r.slug], ["excerpt", (r) => r.excerpt]],
+    filters: { status: eq("status", "status", ["draft", "scheduled", "published"]), category: eq("category", "category", ["ahorro", "inversion", "deudas", "retiro", "habitos"] satisfies readonly BlogCategory[]) },
+    sorts: { updated_at: ["updated_at", (r) => t0(r.updated_at)], published_at: ["published_at", (r) => t0(r.published_at)], title: ["title", (r) => r.title?.toLowerCase() ?? ""] },
+    defaultSort: ["updated_at", "desc"],
+  },
+  testimonials: {
+    from: "SELECT * FROM testimonials",
+    map: (r) => mapTestimonial(r),
+    search: [["first_name", (r) => r.first_name], ["city", (r) => r.city], ["quote", (r) => r.quote]],
+    filters: { published: yesNo("published", "published"), permission: yesNo("permission_confirmed", "permission_confirmed") },
+    sorts: { order: ["sort_order", (r) => r.sort_order], name: ["first_name", (r) => r.first_name?.toLowerCase() ?? ""] },
+    defaultSort: ["order", "asc"],
+  },
+  coupons: {
+    from: "SELECT * FROM coupons",
+    map: (r) => mapCoupon(r),
+    search: [["code", (r) => r.code], ["description", (r) => r.description]],
+    filters: {
+      state: {
+        values: ["live", "expired", "inactive", "used_up"],
+        sql: (v, now) =>
+          v === "live" ? ["active = 1 AND (expires_at IS NULL OR expires_at > ?) AND (max_uses IS NULL OR uses_count < max_uses)", [toSqlDate(now)]]
+          : v === "expired" ? ["expires_at IS NOT NULL AND expires_at <= ?", [toSqlDate(now)]]
+          : v === "used_up" ? ["max_uses IS NOT NULL AND uses_count >= max_uses", []]
+          : ["active = 0", []],
+        test: (r, v, now) =>
+          v === "live" ? r.active && (!r.expires_at || t0(r.expires_at) > t0(now)) && (r.max_uses == null || r.uses_count < r.max_uses)
+          : v === "expired" ? Boolean(r.expires_at) && t0(r.expires_at) <= t0(now)
+          : v === "used_up" ? r.max_uses != null && r.uses_count >= r.max_uses
+          : !r.active,
+      },
+      type: eq("discount_type", "discount_type", ["percent", "fixed"]),
+    },
+    sorts: { created_at: ["created_at", (r) => t0(r.created_at)], code: ["code", (r) => r.code], uses: ["uses_count", (r) => r.uses_count], expires_at: ["expires_at", (r) => t0(r.expires_at)] },
+    defaultSort: ["created_at", "desc"],
+  },
+  admins: {
+    from: "SELECT * FROM admins",
+    map: (r) => mapAdmin(r),
+    search: [["email", (r) => r.email], ["first_name", (r) => r.first_name], ["last_name", (r) => r.last_name]],
+    filters: { role: eq("role", "role", ["owner", "admin", "content"]), active: yesNo("active", "active") },
+    sorts: { email: ["email", (r) => r.email], last_login: ["last_login_at", (r) => t0(r.last_login_at)], role: ["(1 - active) * 10 + FIELD(role, 'owner', 'admin', 'content')", (r) => (r.active ? 0 : 10) + ["owner", "admin", "content"].indexOf(r.role) + 1] },
+    defaultSort: ["role", "asc"],
+  },
+};
+
+/** Resolve filters (validated + defaults), sort and direction for a grid query. */
+export function gridPlan(entity: GridEntity, q: GridQuery) {
+  const spec = GRID[entity];
+  const filters: Record<string, string> = {};
+  for (const [k, f] of Object.entries(spec.filters)) {
+    const v = q.filters[k] ?? spec.defaults?.[k];
+    if (v === undefined || v === "") continue;
+    const ok = f.values.length ? f.values.includes(v) : /^\d{4}-\d{2}-\d{2}$/.test(v) && isRealDate(v);
+    if (ok) filters[k] = v;
+  }
+  const [defKey, defDir] = typeof spec.defaultSort === "function" ? spec.defaultSort(filters) : spec.defaultSort;
+  const sort = spec.sorts[q.sort] ? q.sort : defKey;
+  const dir = spec.sorts[q.sort] ? q.dir : defDir;
+  return { spec, filters, sort, dir, search: q.q.trim().toLowerCase().slice(0, 100) };
+}
+
+/** In-memory twin of the SQL grid (used by the test repo; same spec, same results). */
+export function gridInMemory(entity: GridEntity, all: any[], q: GridQuery): GridPage {
+  const { spec, filters, sort, dir, search } = gridPlan(entity, q);
+  let rows = all.filter((r) => Object.entries(filters).every(([k, v]) => spec.filters[k].test(r, v, q.now)));
+  if (search) rows = rows.filter((r) => spec.search.some(([, field]) => String(field(r) ?? "").toLowerCase().includes(search)));
+  const key = spec.sorts[sort][1];
+  rows = [...rows].sort((a, b) => {
+    const x = key(a);
+    const y = key(b);
+    const c = x === y ? b.id - a.id : x == null ? -1 : y == null ? 1 : x < y ? -1 : 1;
+    return x === y ? c : dir === "asc" ? c : -c;
+  });
+  return { rows: rows.slice(q.offset, q.offset + q.limit), total: rows.length };
+}
+
 export function createSqlRepo(pool: Pool): Repo {
   const q = async <T extends RowDataPacket[]>(sql: string, params: unknown[] = []) => (await pool.query<T>(sql, params))[0];
   const exec = async (sql: string, params: unknown[] = []) => (await pool.execute<ResultSetHeader>(sql, params as any[]))[0];
+  /** Fill `tags` for a set of posts in one query. */
+  const attachTags = async (posts: Array<{ id: number; tags: BlogTag[] }>) => {
+    if (!posts.length) return;
+    const rows = await q<RowDataPacket[]>(`SELECT pt.post_id, t.slug, t.name FROM blog_post_tags pt JOIN blog_tags t ON t.id = pt.tag_id WHERE pt.post_id IN (${posts.map(() => "?").join(",")}) ORDER BY t.name`, posts.map((p) => p.id));
+    for (const p of posts) p.tags = rows.filter((r) => Number(r.post_id) === p.id).map((r) => ({ slug: r.slug, name: r.name }));
+  };
+  const setPostTags = async (postId: number, tags: BlogTag[]) => {
+    await exec(`DELETE FROM blog_post_tags WHERE post_id = ?`, [postId]);
+    for (const t of tags) {
+      await exec(`INSERT INTO blog_tags (slug, name) VALUES (?, ?) ON DUPLICATE KEY UPDATE name = name`, [t.slug, t.name]);
+      await exec(`INSERT IGNORE INTO blog_post_tags (post_id, tag_id) SELECT ?, id FROM blog_tags WHERE slug = ?`, [postId, t.slug]);
+    }
+  };
 
   /** Serialize slot-taking writes: lock one settings row for the transaction. */
   async function withBookingLock<T>(fn: (conn: PoolConnection) => Promise<T>): Promise<T> {
@@ -1442,6 +1874,27 @@ export function createSqlRepo(pool: Pool): Repo {
       await exec(`DELETE FROM otp_codes WHERE expires_at < DATE_SUB(?, INTERVAL 1 DAY)`, [toSqlDate(nowIso)]);
       await exec(`DELETE FROM admin_sessions WHERE expires_at < ?`, [toSqlDate(nowIso)]);
       await exec(`DELETE FROM admin_otp_codes WHERE expires_at < DATE_SUB(?, INTERVAL 1 DAY)`, [toSqlDate(nowIso)]);
+    },
+    async grid(entity, query) {
+      const { spec, filters, sort, dir, search } = gridPlan(entity, query);
+      const where: string[] = [];
+      const args: unknown[] = [];
+      for (const [k, v] of Object.entries(filters)) {
+        const [clause, a] = spec.filters[k].sql(v, query.now);
+        where.push(`(${clause})`);
+        args.push(...a);
+      }
+      if (search) {
+        where.push(`(${spec.search.map(([col]) => `LOWER(${col}) LIKE ?`).join(" OR ")})`);
+        const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        args.push(...spec.search.map(() => like));
+      }
+      const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+      const base = `${spec.from}${whereSql}`;
+      const [countRow] = await q<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM (${base}) AS g`, args);
+      const order = `${spec.sorts[sort][0]} ${dir === "asc" ? "ASC" : "DESC"}`;
+      const rows = await q<RowDataPacket[]>(`${base} ORDER BY ${order}, ${spec.idCol ?? "id"} DESC LIMIT ? OFFSET ?`, [...args, query.limit, query.offset]);
+      return { rows: rows.map(spec.map), total: Number(countRow?.n ?? 0) };
     },
     async getAdminByEmail(email) {
       const rows = await q<RowDataPacket[]>(`SELECT * FROM admins WHERE email = ? LIMIT 1`, [email]);
@@ -1752,7 +2205,7 @@ export function createSqlRepo(pool: Pool): Repo {
     },
     async listContactMessages(limit) {
       const rows = await q<RowDataPacket[]>(`SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT ?`, [limit]);
-      return rows.map((r) => ({ id: Number(r.id), name: r.name, email: r.email, phone: r.phone || undefined, topic: r.topic, message: r.message, status: r.status, created_at: toIso(r.created_at)! }));
+      return rows.map(mapContact);
     },
     async updateContactMessage(id, status) {
       return (await exec(`UPDATE contact_messages SET status = ? WHERE id = ?`, [status, id])).affectedRows === 1;
@@ -1767,21 +2220,7 @@ export function createSqlRepo(pool: Pool): Repo {
     },
     async listCorporateRequests(limit) {
       const rows = await q<RowDataPacket[]>(`SELECT *, DATE_FORMAT(tentative_date, '%Y-%m-%d') AS tentative FROM corporate_requests ORDER BY created_at DESC LIMIT ?`, [limit]);
-      return rows.map((r) => ({
-        id: Number(r.id),
-        company: r.company,
-        contact_name: r.contact_name,
-        email: r.email,
-        phone: r.phone || undefined,
-        employees_range: r.employees_range,
-        format: r.format,
-        topics: json<string[]>(r.topics_json, []),
-        tentative_date: r.tentative || undefined,
-        city: r.city,
-        message: r.message || undefined,
-        status: r.status,
-        created_at: toIso(r.created_at)!,
-      }));
+      return rows.map(mapCorporate);
     },
     async updateCorporateRequest(id, status) {
       return (await exec(`UPDATE corporate_requests SET status = ? WHERE id = ?`, [status, id])).affectedRows === 1;
@@ -1807,42 +2246,131 @@ export function createSqlRepo(pool: Pool): Repo {
       return (await exec(`DELETE FROM testimonials WHERE id = ?`, [id])).affectedRows === 1;
     },
     async listBlogPosts(o) {
-      const where: string[] = [];
-      const params: unknown[] = [];
-      if (o.publishedOnly) where.push("status = 'published'");
-      if (o.category) (where.push("category = ?"), params.push(o.category));
+      const where = ["(p.status = 'published' OR (p.status = 'scheduled' AND p.scheduled_at <= ?))"];
+      const params: unknown[] = [toSqlDate(o.visibleAt)];
+      if (o.category) (where.push("p.category = ?"), params.push(o.category));
+      if (o.tag) (where.push("EXISTS (SELECT 1 FROM blog_post_tags pt JOIN blog_tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id AND t.slug = ?)"), params.push(o.tag));
+      if (o.q?.trim()) {
+        const like = `%${o.q.trim().toLowerCase().slice(0, 100).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        where.push("(LOWER(p.title) LIKE ? OR LOWER(p.excerpt) LIKE ? OR EXISTS (SELECT 1 FROM blog_post_tags pt JOIN blog_tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id AND LOWER(t.name) LIKE ?))");
+        params.push(like, like, like);
+      }
+      const w = `WHERE ${where.join(" AND ")}`;
+      const [count] = await q<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM blog_posts p ${w}`, params);
       const rows = await q<RowDataPacket[]>(
-        `SELECT id, slug, title, excerpt, category, cover_url, cta, status, published_at, updated_at FROM blog_posts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(published_at, updated_at) DESC LIMIT ?`,
-        [...params, o.limit ?? 100],
+        `SELECT p.id, p.slug, p.title, p.excerpt, NULL AS body_md, NULL AS body_html, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, p.published_at, p.scheduled_at, p.updated_at, p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes
+         FROM blog_posts p ${w} ORDER BY COALESCE(p.published_at, p.scheduled_at) DESC, p.id DESC LIMIT ? OFFSET ?`,
+        [...params, o.limit, o.offset ?? 0],
       );
-      return rows.map((r) => {
-        const { body_md: _omit, ...rest } = mapBlog(r);
-        return rest;
-      });
+      const posts = rows.map((r) => { const { body_md: _a, body_html: _b, ...rest } = mapBlog(r); return rest; });
+      await attachTags(posts);
+      return { rows: posts, total: Number(count?.n ?? 0) };
     },
     async getBlogPostBySlug(slug) {
       const rows = await q<RowDataPacket[]>(`SELECT * FROM blog_posts WHERE slug = ? LIMIT 1`, [slug]);
-      return rows[0] ? mapBlog(rows[0]) : null;
+      if (!rows[0]) return null;
+      const post = mapBlog(rows[0]);
+      await attachTags([post]);
+      return post;
     },
     async getBlogPost(id) {
       const rows = await q<RowDataPacket[]>(`SELECT * FROM blog_posts WHERE id = ? LIMIT 1`, [id]);
-      return rows[0] ? mapBlog(rows[0]) : null;
+      if (!rows[0]) return null;
+      const post = mapBlog(rows[0]);
+      await attachTags([post]);
+      return post;
     },
     async createBlogPost(p) {
-      return (
-        await exec(`INSERT INTO blog_posts (slug, title, excerpt, body_md, category, cover_url, cta, status, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-          p.slug, p.title, p.excerpt, p.body_md, p.category, p.cover_url, p.cta, p.status, toSqlDate(p.published_at),
-        ])
+      const id = (
+        await exec(
+          `INSERT INTO blog_posts (slug, title, excerpt, body_md, body_html, category, cover_url, cover_alt, cover_media_id, cta, status, published_at, scheduled_at, seo_title, seo_description, focus_keyword, word_count, reading_minutes)
+           VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [p.slug, p.title, p.excerpt, p.body_html, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, toSqlDate(p.published_at), toSqlDate(p.scheduled_at), p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes],
+        )
       ).insertId;
+      await setPostTags(id, p.tags);
+      return id;
     },
     async updateBlogPost(id, p) {
-      const r = await exec(`UPDATE blog_posts SET slug = ?, title = ?, excerpt = ?, body_md = ?, category = ?, cover_url = ?, cta = ?, status = ?, published_at = ? WHERE id = ?`, [
-        p.slug, p.title, p.excerpt, p.body_md, p.category, p.cover_url, p.cta, p.status, toSqlDate(p.published_at), id,
-      ]);
-      return r.affectedRows === 1;
+      const r = await exec(
+        `UPDATE blog_posts SET slug = ?, title = ?, excerpt = ?, body_html = ?, category = ?, cover_url = ?, cover_alt = ?, cover_media_id = ?, cta = ?, status = ?, published_at = ?, scheduled_at = ?, seo_title = ?, seo_description = ?, focus_keyword = ?, word_count = ?, reading_minutes = ? WHERE id = ?`,
+        [p.slug, p.title, p.excerpt, p.body_html, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, toSqlDate(p.published_at), toSqlDate(p.scheduled_at), p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes, id],
+      );
+      if (r.affectedRows !== 1) return false;
+      await setPostTags(id, p.tags);
+      return true;
     },
     async deleteBlogPost(id) {
       return (await exec(`DELETE FROM blog_posts WHERE id = ?`, [id])).affectedRows === 1;
+    },
+    async relatedBlogPosts(post, visibleAt, limit) {
+      // Shared tags weigh most, then same category; newest first.
+      const tagSlugs = post.tags.map((t) => t.slug);
+      const rows = await q<RowDataPacket[]>(
+        `SELECT p.id, p.slug, p.title, p.excerpt, NULL AS body_md, NULL AS body_html, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, p.published_at, p.scheduled_at, p.updated_at, p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes,
+                (SELECT COUNT(*) FROM blog_post_tags pt JOIN blog_tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id AND t.slug IN (${tagSlugs.length ? tagSlugs.map(() => "?").join(",") : "NULL"})) * 2 + (p.category = ?) AS score
+         FROM blog_posts p
+         WHERE p.id <> ? AND (p.status = 'published' OR (p.status = 'scheduled' AND p.scheduled_at <= ?))
+         ORDER BY score DESC, COALESCE(p.published_at, p.scheduled_at) DESC LIMIT ?`,
+        [...tagSlugs, post.category, post.id, toSqlDate(visibleAt), limit],
+      );
+      const posts = rows.map((r) => { const { body_md: _a, body_html: _b, ...rest } = mapBlog(r); return rest; });
+      await attachTags(posts);
+      return posts;
+    },
+    async listBlogTags(visibleAt) {
+      const rows = await q<RowDataPacket[]>(
+        `SELECT t.slug, t.name, COUNT(*) AS n FROM blog_tags t JOIN blog_post_tags pt ON pt.tag_id = t.id JOIN blog_posts p ON p.id = pt.post_id
+         WHERE (p.status = 'published' OR (p.status = 'scheduled' AND p.scheduled_at <= ?)) GROUP BY t.id, t.slug, t.name ORDER BY n DESC, t.name LIMIT 60`,
+        [toSqlDate(visibleAt)],
+      );
+      return rows.map((r) => ({ slug: r.slug, name: r.name, count: Number(r.n) }));
+    },
+    async addBlogRevision(postId, snapshot, adminId, keep) {
+      await exec(`INSERT INTO blog_post_revisions (post_id, snapshot, admin_id) VALUES (?, ?, ?)`, [postId, JSON.stringify(snapshot), adminId]);
+      // TiDB rejects a bound LIMIT inside a subquery: inline the (integer, clamped) count instead.
+      const n = Math.min(500, Math.max(1, Math.trunc(Number(keep)) || 1));
+      await exec(`DELETE FROM blog_post_revisions WHERE post_id = ? AND id NOT IN (SELECT id FROM (SELECT id FROM blog_post_revisions WHERE post_id = ? ORDER BY id DESC LIMIT ${n}) AS keep_rows)`, [postId, postId]);
+    },
+    async listBlogRevisions(postId) {
+      const rows = await q<RowDataPacket[]>(
+        `SELECT r.*, TRIM(CONCAT(COALESCE(a.first_name,''),' ',COALESCE(a.last_name,''))) AS admin_name FROM blog_post_revisions r LEFT JOIN admins a ON a.id = r.admin_id WHERE r.post_id = ? ORDER BY r.id DESC LIMIT 50`,
+        [postId],
+      );
+      return rows.map((r) => ({ id: Number(r.id), post_id: Number(r.post_id), snapshot: json(r.snapshot, {}), admin_id: r.admin_id == null ? null : Number(r.admin_id), admin_name: r.admin_name || null, created_at: toIso(r.created_at)! }));
+    },
+    async getBlogRevision(id) {
+      const rows = await q<RowDataPacket[]>(`SELECT r.*, NULL AS admin_name FROM blog_post_revisions r WHERE r.id = ? LIMIT 1`, [id]);
+      const r = rows[0];
+      return r ? { id: Number(r.id), post_id: Number(r.post_id), snapshot: json(r.snapshot, {}), admin_id: r.admin_id == null ? null : Number(r.admin_id), admin_name: null, created_at: toIso(r.created_at)! } : null;
+    },
+    async recordSlugChange(oldSlug, newSlug, postId) {
+      if (oldSlug === newSlug) return;
+      await exec(`DELETE FROM blog_slug_redirects WHERE old_slug = ?`, [newSlug]);
+      await exec(`INSERT INTO blog_slug_redirects (old_slug, post_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE post_id = VALUES(post_id)`, [oldSlug, postId]);
+    },
+    async getSlugRedirect(slug) {
+      const rows = await q<RowDataPacket[]>(`SELECT post_id FROM blog_slug_redirects WHERE old_slug = ? LIMIT 1`, [slug]);
+      return rows[0] ? Number(rows[0].post_id) : null;
+    },
+    async publishDueBlogPosts(nowIso) {
+      return (await exec(`UPDATE blog_posts SET status = 'published', published_at = COALESCE(scheduled_at, ?) WHERE status = 'scheduled' AND scheduled_at <= ?`, [toSqlDate(nowIso), toSqlDate(nowIso)])).affectedRows;
+    },
+    async getMediaBySha(sha) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM media WHERE sha = ? LIMIT 1`, [sha]);
+      return rows[0] ? mapMedia(rows[0]) : null;
+    },
+    async getMedia(id) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM media WHERE id = ? LIMIT 1`, [id]);
+      return rows[0] ? mapMedia(rows[0]) : null;
+    },
+    async createMedia(m, createdBy) {
+      const r = await exec(`INSERT INTO media (sha, base_url, variants, og_url, width, height, bytes, alt, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [m.sha, m.base_url, JSON.stringify(m.variants), m.og_url, m.width, m.height, m.bytes, m.alt, createdBy]);
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM media WHERE id = ?`, [r.insertId]);
+      return mapMedia(rows[0]);
+    },
+    async listMedia(limit) {
+      return (await q<RowDataPacket[]>(`SELECT * FROM media ORDER BY id DESC LIMIT ?`, [limit])).map(mapMedia);
     },
     async listCoupons() {
       return (await q<RowDataPacket[]>(`SELECT * FROM coupons ORDER BY active DESC, created_at DESC, id DESC`)).map(mapCoupon);
@@ -2582,7 +3110,7 @@ export function renderMarkdownServer(md: string): string {
   return html.join("\n");
 }
 
-type SeoHead = { title: string; description: string; path: string; image?: string; imageAlt?: string; ogType?: "website" | "article"; published?: string | null; modified?: string | null; noIndex?: boolean; jsonLd?: object };
+type SeoHead = { title: string; description: string; path: string; image?: string; imageAlt?: string; imageWidth?: number; imageHeight?: number; ogType?: "website" | "article"; published?: string | null; modified?: string | null; noIndex?: boolean; jsonLd?: object; tags?: string[]; section?: string; prev?: string | null; next?: string | null };
 
 /** <head> tags for server-rendered pages (same shape and data-seo marker as the prerendered ones). */
 export function seoHeadHtml(h: SeoHead): string {
@@ -2607,6 +3135,8 @@ export function seoHeadHtml(h: SeoHead): string {
     `<meta property="og:url" content="${a(url)}" data-seo />`,
     `<meta property="og:image" content="${a(img)}" data-seo />`,
     `<meta property="og:image:secure_url" content="${a(img)}" data-seo />`,
+    // Sizes let WhatsApp / Facebook show the large card on the first share (no re-scrape needed).
+    ...(h.imageWidth && h.imageHeight ? [`<meta property="og:image:width" content="${h.imageWidth}" data-seo />`, `<meta property="og:image:height" content="${h.imageHeight}" data-seo />`] : !h.image ? [`<meta property="og:image:width" content="1200" data-seo />`, `<meta property="og:image:height" content="630" data-seo />`] : []),
     `<meta property="og:image:alt" content="${a(alt)}" data-seo />`,
     ...(h.published ? [`<meta property="article:published_time" content="${a(h.published)}" data-seo />`] : []),
     ...(h.modified ? [`<meta property="article:modified_time" content="${a(h.modified)}" data-seo />`] : []),
@@ -2615,29 +3145,40 @@ export function seoHeadHtml(h: SeoHead): string {
     `<meta name="twitter:title" content="${a(h.title)}" data-seo />`,
     `<meta name="twitter:description" content="${a(h.description)}" data-seo />`,
     `<meta name="twitter:image" content="${a(img)}" data-seo />`,
+    ...(h.section ? [`<meta property="article:section" content="${a(h.section)}" data-seo />`] : []),
+    ...(h.tags ?? []).map((t) => `<meta property="article:tag" content="${a(t)}" data-seo />`),
+    ...(h.prev ? [`<link rel="prev" href="${a(seoAbs(h.prev))}" data-seo />`] : []),
+    ...(h.next ? [`<link rel="next" href="${a(seoAbs(h.next))}" data-seo />`] : []),
     `<meta name="twitter:image:alt" content="${a(alt)}" data-seo />`,
     ...(h.jsonLd ? [`<script type="application/ld+json" data-seo>${seoSafeJson(h.jsonLd)}</script>`] : []),
   ];
   return tags.join("\n    ");
 }
 
+/** Article + breadcrumb JSON-LD (the API is the single source: crawler HTML and the live app both use it). */
 export function blogPostJsonLd(post: BlogPost): object {
   const url = `${SEO_SITE}/blog/${post.slug}`;
+  const image = post.cover
+    ? { "@type": "ImageObject", url: post.cover.og_url ?? post.cover.src, width: post.cover.og_url ? 1200 : post.cover.width, height: post.cover.og_url ? 630 : post.cover.height, caption: post.cover.alt ?? post.cover_alt ?? post.title }
+    : seoAbs(post.cover_url || SEO_DEFAULT_IMAGE);
   return {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "BlogPosting",
         "@id": `${url}#article`,
-        headline: post.title,
-        description: post.excerpt,
-        image: seoAbs(post.cover_url || SEO_DEFAULT_IMAGE),
+        headline: post.title.slice(0, 110),
+        description: post.seo_description || post.excerpt,
+        image,
         datePublished: post.published_at,
         dateModified: post.updated_at,
         inLanguage: "es-MX",
         articleSection: BLOG_CATEGORY_LABELS[post.category],
-        mainEntityOfPage: url,
-        author: { "@type": "Person", "@id": `${SEO_SITE}/#silvia`, name: "Silvia Mercado", url: `${SEO_SITE}/sobre-mi` },
+        ...(post.tags.length ? { keywords: post.tags.map((t) => t.name).join(", ") } : {}),
+        wordCount: post.word_count,
+        timeRequired: `PT${post.reading_minutes}M`,
+        mainEntityOfPage: { "@type": "WebPage", "@id": url },
+        author: { "@type": "Person", "@id": `${SEO_SITE}/#silvia`, name: "Silvia Mercado", url: `${SEO_SITE}/sobre-mi`, jobTitle: "Coach financiera certificada" },
         publisher: { "@id": `${SEO_SITE}/#negocio` },
         isPartOf: { "@id": `${SEO_SITE}/blog#blog` },
       },
@@ -2646,10 +3187,22 @@ export function blogPostJsonLd(post: BlogPost): object {
         itemListElement: [
           { "@type": "ListItem", position: 1, name: "Inicio", item: `${SEO_SITE}/` },
           { "@type": "ListItem", position: 2, name: "Blog", item: `${SEO_SITE}/blog` },
-          { "@type": "ListItem", position: 3, name: post.title, item: url },
+          { "@type": "ListItem", position: 3, name: BLOG_CATEGORY_LABELS[post.category], item: `${SEO_SITE}/blog?categoria=${post.category}` },
+          { "@type": "ListItem", position: 4, name: post.title, item: url },
         ],
       },
     ],
+  };
+}
+
+/** Everything the <head> of an article needs (served to the app too, so both always match). */
+export function blogPostSeo(post: BlogPost) {
+  return {
+    title: `${post.seo_title || post.title} · Silvia Mercado`,
+    description: post.seo_description || post.excerpt,
+    image: post.cover?.og_url ?? post.cover?.src ?? post.cover_url ?? null,
+    image_alt: post.cover?.alt ?? post.cover_alt ?? post.title,
+    json_ld: blogPostJsonLd(post),
   };
 }
 
@@ -2807,6 +3360,85 @@ function readDistHtml(name: string): string | null {
   }
 }
 
+
+// ── Media: images uploaded from the editor, optimized once, stored in Vercel Blob ──
+export type BlobStore = { put(pathname: string, body: Buffer, contentType: string): Promise<string> };
+let blobOverride: BlobStore | null = null;
+export function __testSetBlobStore(store: BlobStore | null): void {
+  blobOverride = store;
+}
+function blobStore(): BlobStore {
+  if (blobOverride) return blobOverride;
+  const token = String(process.env.BLOB_READ_WRITE_TOKEN || "").trim();
+  // `vercel env pull` writes sensitive values as a placeholder: treat that as "not configured".
+  if (!token || token.includes("SENSITIVE")) throw new HttpError(503, "errors.storageUnavailable");
+  return {
+    async put(pathname, body, contentType) {
+      const r = await blobPut(pathname, body, { access: "public", contentType, addRandomSuffix: false, cacheControlMaxAge: 31_536_000, token });
+      return r.url;
+    },
+  };
+}
+
+export const MEDIA_WIDTHS = [640, 1200, 1920];
+export const MEDIA_MAX_BYTES = 4 * 1024 * 1024; // Vercel functions accept ~4.5 MB bodies; the editor downsizes first
+
+/**
+ * Decode with sharp (the real format decides, not the declared type), auto-rotate, strip EXIF/GPS,
+ * WebP at 640/1200/1920 px (never upscaled) + a 1200×630 share crop. Content-addressed: the same
+ * picture uploaded twice is stored once and never overwritten.
+ */
+export async function processImage(buf: Buffer, alt: string | null, adminId: number | null): Promise<MediaRow> {
+  if (!buf.length || buf.length > MEDIA_MAX_BYTES) throw new HttpError(413, "errors.imageTooLarge");
+  const sha = crypto.createHash("sha1").update(buf).digest("hex");
+  const r = repo();
+  const existing = await r.getMediaBySha(sha);
+  if (existing) return existing;
+  let meta: sharp.Metadata;
+  try {
+    meta = await sharp(buf, { failOn: "error" }).metadata();
+  } catch {
+    throw new HttpError(415, "errors.imageType");
+  }
+  if (!["jpeg", "png", "webp", "avif", "heif"].includes(String(meta.format)) || !meta.width || !meta.height) throw new HttpError(415, "errors.imageType");
+  if (meta.width * meta.height > 40_000_000) throw new HttpError(413, "errors.imageTooLarge");
+  const oriented = meta.orientation && meta.orientation >= 5 ? { w: meta.height, h: meta.width } : { w: meta.width, h: meta.height };
+  const widths = [...new Set(MEDIA_WIDTHS.filter((w) => w <= oriented.w).concat(oriented.w < MEDIA_WIDTHS[0] ? [oriented.w] : []))];
+  const store = blobStore();
+  const key = sha.slice(0, 20);
+  const variants: Array<{ w: number; url: string }> = [];
+  for (const w of widths) {
+    const out = await sharp(buf).rotate().resize({ width: w, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+    variants.push({ w, url: await store.put(`blog/${key}-w${w}.webp`, out, "image/webp") });
+  }
+  const og = await sharp(buf).rotate().resize({ width: 1200, height: 630, fit: "cover", position: "attention" }).jpeg({ quality: 82, mozjpeg: true }).toBuffer();
+  const ogUrl = await store.put(`blog/${key}-og.jpg`, og, "image/jpeg");
+  return r.createMedia({ sha, base_url: variants.at(-1)!.url, variants, og_url: ogUrl, width: oriented.w, height: oriented.h, bytes: buf.length, alt: alt ? clampText(alt, 200) : null }, adminId);
+}
+
+export function mediaDto(m: MediaRow): MediaImage {
+  const best = m.variants.find((v) => v.w >= 1200) ?? m.variants.at(-1)!;
+  return { id: m.id, src: best.url, srcset: m.variants.map((v) => `${v.url} ${v.w}w`).join(", "), width: m.width, height: m.height, alt: m.alt, og_url: m.og_url };
+}
+
+/** Headings already carrying ids (saved HTML) → table of contents. */
+function tocFromHtml(html: string): TocItem[] {
+  return [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)].map((m) => ({ id: m[2], text: htmlToText(m[3]), level: Number(m[1]) as 2 | 3 }));
+}
+
+/** Stored row → what the app and crawlers get (legacy markdown is rendered + sanitized on the fly). */
+export async function blogPostDto(row: BlogPostRow): Promise<BlogPost> {
+  const prepared = row.body_html != null ? { html: row.body_html, toc: tocFromHtml(row.body_html) } : preparePostHtml(renderMarkdownServer(row.body_md));
+  const media = row.cover_media_id ? await repo().getMedia(row.cover_media_id) : null;
+  return { ...row, body_html: prepared.html, toc: prepared.toc, cover: media ? mediaDto(media) : null };
+}
+
+export async function blogSummaryDto(row: BlogSummaryRow): Promise<BlogPostSummary> {
+  const media = row.cover_media_id ? await repo().getMedia(row.cover_media_id) : null;
+  return { ...row, cover: media ? mediaDto(media) : null };
+}
+
+export const isPostVisible = (p: { status: BlogStatus; scheduled_at: string | null }, now = new Date()) => p.status === "published" || (p.status === "scheduled" && Boolean(p.scheduled_at) && new Date(p.scheduled_at!).getTime() <= now.getTime());
 // ─── 6. Express app ──────────────────────────────────────────────────────────
 
 type AuthedRequest = Request & { user?: UserRow; admin?: AdminRow; actor?: Actor };
@@ -2926,6 +3558,8 @@ function noStore(_req: Request, res: Response, next: NextFunction) {
 function csrfGuard(req: Request, res: Response, next: NextFunction) {
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
   if (req.path.startsWith("/api/webhooks/")) return next();
+  // Image uploads send raw bytes: still not a "simple" CORS type, so a cross-site page can't send them.
+  if (req.path === "/api/admin/media" && /^image\//.test(String(req.headers["content-type"] || ""))) return next();
   if (!String(req.headers["content-type"] || "").includes("application/json")) return res.status(415).json({ error: "errors.jsonRequired" });
   next();
 }
@@ -2936,7 +3570,7 @@ function makeLimiter(windowMin: number, max: number) {
     limit: max,
     standardHeaders: "draft-7",
     legacyHeaders: false,
-    skip: () => process.env.VITEST === "true",
+    skip: () => process.env.VITEST === "true" || process.env.E2E === "1",
     message: { error: "errors.tooManyRequests" },
   });
 }
@@ -2954,6 +3588,50 @@ function monthStartIso(now: Date): string {
   const local = localDate(now);
   return zonedToUtc(`${local.slice(0, 8)}01`, "00:00").toISOString();
 }
+
+// ── Admin grids over HTTP: ?q=&sort=&dir=&page=&page_size=&<filter>=…  (format=csv → every matching row) ──
+const GRID_PAGE_MAX = 100;
+const GRID_CSV_MAX = 5000;
+
+function gridQueryFrom(req: Request, entity: GridEntity, csv: boolean): GridQuery & { page: number } {
+  const n = (v: unknown, d: number) => (Number.isFinite(Number(v)) && Number(v) >= 1 ? Math.trunc(Number(v)) : d);
+  const pageSize = Math.min(n(req.query.page_size, 25), GRID_PAGE_MAX);
+  const page = n(req.query.page, 1);
+  const filters: Record<string, string> = {};
+  for (const k of Object.keys(GRID[entity].filters)) if (typeof req.query[k] === "string") filters[k] = String(req.query[k]);
+  return {
+    q: typeof req.query.q === "string" ? req.query.q : "",
+    filters,
+    sort: typeof req.query.sort === "string" ? req.query.sort : "",
+    dir: req.query.dir === "asc" ? "asc" : "desc",
+    limit: csv ? GRID_CSV_MAX : pageSize,
+    offset: csv ? 0 : (page - 1) * pageSize,
+    now: new Date().toISOString(),
+    page,
+  };
+}
+
+type GridCsv<T> = Array<[header: string, value: (row: T) => unknown]>;
+
+/** Shared handler: one page as JSON ({ rows, total, page, page_size, <legacyKey> }) or the filtered set as CSV. */
+function gridHandler<T>(entity: GridEntity, opts: { legacyKey: string; toDto?: (rows: any[]) => Promise<T[]> | T[]; csv: GridCsv<T>; filename: string; forceCsv?: boolean }) {
+  return h(async (req, res) => {
+    const csv = opts.forceCsv || req.query.format === "csv";
+    const query = gridQueryFrom(req, entity, csv);
+    const { rows, total } = await repo().grid(entity, query);
+    const dtos = opts.toDto ? await opts.toDto(rows) : (rows as T[]);
+    if (csv) {
+      const lines = [opts.csv.map(([hdr]) => csvCell(hdr)).join(","), ...dtos.map((r) => opts.csv.map(([, v]) => csvCell(v(r))).join(","))];
+      res.set("Content-Type", "text/csv; charset=utf-8");
+      res.set("Content-Disposition", `attachment; filename="${opts.filename}-${localDate(new Date())}.csv"`);
+      return res.send(`﻿${lines.join("\n")}`);
+    }
+    res.json({ rows: dtos, total, page: query.page, page_size: query.limit, [opts.legacyKey]: dtos });
+  });
+}
+
+const leadDto = ({ confirm_token_hash: _a, unsubscribe_token: _b, nurture_last_at: _c, unsubscribed_at: _d, ...l }: LeadRow) => l;
+const money = (c: number | null | undefined) => (c == null ? "" : (c / 100).toFixed(2));
 
 function csvCell(v: unknown): string {
   const s = String(v ?? "");
@@ -3036,33 +3714,58 @@ function buildApp(): Express {
     }),
   );
 
+  // ── Blog (public) ──
+  const BLOG_PAGE = 12;
+  const blogCat = (v: unknown) => (String(v || "") in BLOG_CATEGORY_LABELS ? (String(v) as BlogCategory) : undefined);
+  const blogTag = (v: unknown) => (typeof v === "string" && /^[a-z0-9-]{1,60}$/.test(v) ? v : undefined);
+  const blogPage = (v: unknown) => Math.min(500, Math.max(1, Math.trunc(Number(v)) || 1));
+
   app.get(
     "/api/public/blog",
     h(async (req, res) => {
-      const cat = String(req.query.category || "") as BlogCategory;
-      const posts = await repo().listBlogPosts({ publishedOnly: true, category: ["ahorro", "inversion", "deudas", "retiro", "habitos"].includes(cat) ? cat : undefined, limit: 60 });
-      res.json({ posts });
+      const page = blogPage(req.query.page);
+      const now = new Date().toISOString();
+      const [{ rows, total }, tags] = await Promise.all([
+        repo().listBlogPosts({ visibleAt: now, category: blogCat(req.query.category), tag: blogTag(req.query.tag), q: typeof req.query.q === "string" ? req.query.q : undefined, limit: BLOG_PAGE, offset: (page - 1) * BLOG_PAGE }),
+        repo().listBlogTags(now),
+      ]);
+      res.set("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=600");
+      res.json({ posts: await Promise.all(rows.map(blogSummaryDto)), total, page, page_size: BLOG_PAGE, tags } satisfies BlogListResponse & { tags: unknown });
     }),
   );
 
   app.get(
     "/api/public/blog/:slug",
     h(async (req, res) => {
-      const post = await repo().getBlogPostBySlug(String(req.params.slug));
-      if (!post || post.status !== "published") throw new HttpError(404, "errors.notFound");
-      res.json({ post });
+      const r = repo();
+      const slug = String(req.params.slug);
+      let row = await r.getBlogPostBySlug(slug);
+      if (!row) {
+        // Renamed post: tell the app where it lives now (the SSR page answers 301).
+        const pid = await r.getSlugRedirect(slug);
+        const moved = pid ? await r.getBlogPost(pid) : null;
+        if (moved && isPostVisible(moved)) return res.json({ redirect: moved.slug });
+      }
+      if (!row || !isPostVisible(row)) throw new HttpError(404, "errors.notFound");
+      const post = await blogPostDto(row);
+      const related = await r.relatedBlogPosts(row, new Date().toISOString(), 3);
+      res.set("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=600");
+      res.json({ post, related: await Promise.all(related.map(blogSummaryDto)), seo: blogPostSeo(post) });
     }),
   );
 
   app.get(
     "/sitemap.xml",
     h(async (_req, res) => {
-      const posts = await repo().listBlogPosts({ publishedOnly: true, limit: 1000 });
+      const now = new Date().toISOString();
+      const [{ rows: posts }, tags] = await Promise.all([repo().listBlogPosts({ visibleAt: now, limit: 5000 }), repo().listBlogTags(now)]);
       const newest = posts.reduce((m, p) => (p.updated_at > m ? p.updated_at : m), "");
       const img = (src: string, title: string) => `<image:image><image:loc>${escapeHtml(seoAbs(src))}</image:loc><image:title>${escapeHtml(title)}</image:title></image:image>`;
+      const summaries = await Promise.all(posts.map(blogSummaryDto));
       const urls = [
         ...SEO_SITEMAP.map(([p, priority, freq, image]) => `<url><loc>${SEO_SITE}${p === "/" ? "/" : p}</loc>${p === "/blog" && newest ? `<lastmod>${newest.slice(0, 10)}</lastmod>` : ""}<changefreq>${freq}</changefreq><priority>${priority.toFixed(1)}</priority>${img(image, SEO_NAME)}</url>`),
-        ...posts.map((p) => `<url><loc>${SEO_SITE}/blog/${escapeHtml(p.slug)}</loc><lastmod>${(p.updated_at || p.published_at || "").slice(0, 10)}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority>${img(p.cover_url || SEO_DEFAULT_IMAGE, p.title)}</url>`),
+        ...summaries.map((p) => `<url><loc>${SEO_SITE}/blog/${escapeHtml(p.slug)}</loc><lastmod>${(p.updated_at || p.published_at || "").slice(0, 10)}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority>${img(p.cover?.src ?? p.cover_url ?? SEO_DEFAULT_IMAGE, p.cover?.alt ?? p.cover_alt ?? p.title)}</url>`),
+        ...tags.filter((t) => t.count >= 2).map((t) => `<url><loc>${SEO_SITE}/blog/tema/${escapeHtml(t.slug)}</loc><changefreq>weekly</changefreq><priority>0.4</priority></url>`),
       ];
       res.set("Content-Type", "application/xml; charset=utf-8");
       res.set("Cache-Control", "public, max-age=600, s-maxage=3600, stale-while-revalidate=86400");
@@ -3072,40 +3775,97 @@ function buildApp(): Express {
 
   // ── Server-rendered blog (crawlers + link previews see the article; the SPA takes over in the browser) ──
   const htmlCache = (res: Response, ok: boolean) => res.set("Cache-Control", ok ? "public, max-age=0, s-maxage=300, stale-while-revalidate=86400" : "public, max-age=0, s-maxage=60");
+  const longDate = (iso: string) => new Intl.DateTimeFormat("es-MX", { timeZone: TZ, dateStyle: "long" }).format(new Date(iso));
+  const postCard = (p: BlogPostSummary) =>
+    `<li><article><h2><a href="/blog/${escapeHtml(p.slug)}">${escapeHtml(p.title)}</a></h2><p>${escapeHtml(p.excerpt)}</p><p>${p.published_at ? `<time datetime="${escapeHtml(p.published_at)}">${escapeHtml(longDate(p.published_at))}</time> · ` : ""}${p.reading_minutes} min de lectura</p></article></li>`;
+
+  /** /blog, /blog?categoria=…&pagina=…, /blog/tema/:tag — one renderer. */
+  const renderBlogList = async (req: Request, res: Response, tag?: string) => {
+    const page = blogPage(req.query.pagina);
+    const category = blogCat(req.query.categoria);
+    const now = new Date().toISOString();
+    const [{ rows, total }, tags] = await Promise.all([repo().listBlogPosts({ visibleAt: now, category, tag, limit: BLOG_PAGE, offset: (page - 1) * BLOG_PAGE }), repo().listBlogTags(now)]);
+    const tagName = tag ? tags.find((t) => t.slug === tag)?.name : undefined;
+    if (tag && !tagName) {
+      htmlCache(res, false);
+      return res.status(404).type("html").send(renderSeoPage(seoHeadHtml({ title: "Tema no encontrado · Silvia Mercado", description: "", path: "/blog", noIndex: true }), `${SEO_NAV}<main><h1>No encontramos este tema</h1><p><a href="/blog">Todos los artículos</a></p></main>${SEO_FOOTER}`));
+    }
+    const pages = Math.max(1, Math.ceil(total / BLOG_PAGE));
+    const basePath = tag ? `/blog/tema/${tag}` : "/blog";
+    const qs = (n: number) => {
+      const q = new URLSearchParams();
+      if (category) q.set("categoria", category);
+      if (n > 1) q.set("pagina", String(n));
+      return q.toString() ? `${basePath}?${q}` : basePath;
+    };
+    const summaries = await Promise.all(rows.map(blogSummaryDto));
+    const heading = tagName ? `Artículos sobre ${tagName}` : category ? `${BLOG_CATEGORY_LABELS[category]}: artículos` : "Tu dinero, paso a paso";
+    const head = seoHeadHtml({
+      title: tagName ? `${tagName} · Blog de Silvia Mercado` : category ? `${BLOG_CATEGORY_LABELS[category]} · Blog de Silvia Mercado` : "Blog · Tu dinero, paso a paso",
+      description: tagName ? `Artículos de Silvia Mercado sobre ${tagName}: ideas prácticas para ahorrar e invertir sin arriesgar tu patrimonio.` : "Artículos prácticos de ahorro, inversión, deudas, retiro y hábitos financieros.",
+      path: qs(page),
+      prev: page > 1 ? qs(page - 1) : null,
+      next: page < pages ? qs(page + 1) : null,
+      jsonLd: { "@context": "https://schema.org", "@graph": [{ "@type": tag || category ? "CollectionPage" : "Blog", "@id": `${SEO_SITE}${basePath}#blog`, name: heading, url: `${SEO_SITE}${qs(page)}`, inLanguage: "es-MX", ...(tag || category ? {} : { blogPost: summaries.map((p) => ({ "@type": "BlogPosting", headline: p.title, url: `${SEO_SITE}/blog/${p.slug}`, datePublished: p.published_at })) }) }] },
+    });
+    const cats = Object.entries(BLOG_CATEGORY_LABELS).map(([k, v]) => `<a href="/blog?categoria=${k}">${v}</a>`).join(" · ");
+    const tagLinks = tags.slice(0, 20).map((t) => `<a href="/blog/tema/${escapeHtml(t.slug)}">${escapeHtml(t.name)}</a>`).join(" · ");
+    const pager = pages > 1 ? `<nav aria-label="Páginas">${page > 1 ? `<a href="${qs(page - 1)}" rel="prev">Anteriores</a> ` : ""}Página ${page} de ${pages}${page < pages ? ` <a href="${qs(page + 1)}" rel="next">Siguientes</a>` : ""}</nav>` : "";
+    const list = summaries.length ? `<ul>${summaries.map(postCard).join("")}</ul>${pager}` : `<p>Estamos preparando los primeros artículos.</p>`;
+    htmlCache(res, true);
+    res.type("html").send(renderSeoPage(head, `${SEO_NAV}<main><h1>${escapeHtml(heading)}</h1><p>Artículos prácticos para ahorrar, invertir y tomar mejores decisiones con tu dinero.</p><nav aria-label="Categorías">${cats}</nav>${tagLinks ? `<nav aria-label="Temas">${tagLinks}</nav>` : ""}${list}</main>${SEO_FOOTER}`));
+  };
+
+  app.get("/blog", h(async (req, res) => void (await renderBlogList(req, res))));
+  app.get("/blog/tema/:tag", h(async (req, res) => void (await renderBlogList(req, res, blogTag(req.params.tag) ?? "-"))));
 
   app.get(
-    "/blog",
-    h(async (req, res) => {
-      const cat = String(req.query.categoria || "") as BlogCategory;
-      const category = cat in BLOG_CATEGORY_LABELS ? cat : undefined;
-      const posts = await repo().listBlogPosts({ publishedOnly: true, category, limit: 60 });
-      const head = seoHeadHtml({
-        title: "Blog · Tu dinero, paso a paso",
-        description: "Artículos prácticos de ahorro, inversión, deudas, retiro y hábitos financieros.",
-        path: "/blog",
-        jsonLd: { "@context": "https://schema.org", "@graph": [{ "@type": "Blog", "@id": `${SEO_SITE}/blog#blog`, name: "Tu dinero, paso a paso", url: `${SEO_SITE}/blog`, inLanguage: "es-MX", blogPost: posts.slice(0, 20).map((p) => ({ "@type": "BlogPosting", headline: p.title, url: `${SEO_SITE}/blog/${p.slug}`, datePublished: p.published_at })) }] },
-      });
-      const cats = Object.entries(BLOG_CATEGORY_LABELS).map(([k, v]) => `<a href="/blog?categoria=${k}">${v}</a>`).join(" · ");
-      const list = posts.length
-        ? `<ul>${posts.map((p) => `<li><article><h2><a href="/blog/${escapeHtml(p.slug)}">${escapeHtml(p.title)}</a></h2><p>${escapeHtml(p.excerpt)}</p>${p.published_at ? `<time datetime="${escapeHtml(p.published_at)}">${escapeHtml(p.published_at.slice(0, 10))}</time>` : ""}</article></li>`).join("")}</ul>`
-        : `<p>Estamos preparando los primeros artículos.</p>`;
-      htmlCache(res, true);
-      res.type("html").send(renderSeoPage(head, `${SEO_NAV}<main><h1>Tu dinero, paso a paso</h1><p>Artículos prácticos para ahorrar, invertir y tomar mejores decisiones con tu dinero.</p><nav aria-label="Categorías">${cats}</nav>${list}</main>${SEO_FOOTER}`));
+    "/blog/rss.xml",
+    h(async (_req, res) => {
+      const { rows } = await repo().listBlogPosts({ visibleAt: new Date().toISOString(), limit: 30 });
+      const items = await Promise.all(
+        rows.map(async (row) => {
+          const full = await repo().getBlogPost(row.id);
+          const post = await blogPostDto(full!);
+          const img = post.cover?.og_url ?? post.cover?.src ?? null;
+          return `<item><title>${escapeHtml(post.title)}</title><link>${SEO_SITE}/blog/${post.slug}</link><guid isPermaLink="true">${SEO_SITE}/blog/${post.slug}</guid><pubDate>${new Date(post.published_at || post.updated_at).toUTCString()}</pubDate><category>${escapeHtml(BLOG_CATEGORY_LABELS[post.category])}</category>${post.tags.map((t) => `<category>${escapeHtml(t.name)}</category>`).join("")}<description>${escapeHtml(post.excerpt)}</description><content:encoded><![CDATA[${post.body_html.replace(/]]>/g, "]]]]><![CDATA[>")}]]></content:encoded>${img ? `<media:content url="${escapeHtml(img)}" medium="image" />` : ""}</item>`;
+        }),
+      );
+      res.set("Content-Type", "application/rss+xml; charset=utf-8");
+      res.set("Cache-Control", "public, max-age=600, s-maxage=1800, stale-while-revalidate=86400");
+      res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Tu dinero, paso a paso · Silvia Mercado</title><link>${SEO_SITE}/blog</link><atom:link href="${SEO_SITE}/blog/rss.xml" rel="self" type="application/rss+xml" /><description>Artículos prácticos de ahorro, inversión, deudas, retiro y hábitos financieros.</description><language>es-MX</language>${items.join("")}</channel></rss>\n`);
     }),
   );
 
   app.get(
     "/blog/:slug",
     h(async (req, res) => {
-      const post = await repo().getBlogPostBySlug(String(req.params.slug));
-      if (!post || post.status !== "published") {
+      const r = repo();
+      const slug = String(req.params.slug);
+      const row = await r.getBlogPostBySlug(slug);
+      if (!row) {
+        const pid = await r.getSlugRedirect(slug);
+        const moved = pid ? await r.getBlogPost(pid) : null;
+        if (moved && isPostVisible(moved)) return res.redirect(301, `/blog/${moved.slug}`);
+      }
+      if (!row || !isPostVisible(row)) {
         htmlCache(res, false);
         res.status(404).type("html").send(renderSeoPage(seoHeadHtml({ title: "Artículo no encontrado · Silvia Mercado", description: "", path: "/blog", noIndex: true }), `${SEO_NAV}<main><h1>No encontramos este artículo</h1><p><a href="/blog">Todos los artículos</a></p></main>${SEO_FOOTER}`));
         return;
       }
-      const head = seoHeadHtml({ title: `${post.title} · Silvia Mercado`, description: post.excerpt, path: `/blog/${post.slug}`, image: post.cover_url || undefined, imageAlt: post.title, ogType: "article", published: post.published_at, modified: post.updated_at, jsonLd: blogPostJsonLd(post) });
+      const post = await blogPostDto(row);
+      const seo = blogPostSeo(post);
+      const related = await Promise.all((await r.relatedBlogPosts(row, new Date().toISOString(), 3)).map(blogSummaryDto));
+      const head = seoHeadHtml({ title: seo.title, description: seo.description, path: `/blog/${post.slug}`, image: seo.image ?? undefined, imageAlt: seo.image_alt, imageWidth: post.cover?.og_url ? 1200 : undefined, imageHeight: post.cover?.og_url ? 630 : undefined, ogType: "article", published: post.published_at, modified: post.updated_at, jsonLd: seo.json_ld, tags: post.tags.map((t) => t.name), section: BLOG_CATEGORY_LABELS[post.category] });
       const cta = { libro: ["/libro", "Conocer el libro"], consulta: ["/agendar", "Agendar una consulta"], capitulo: ["/capitulo-gratis", "Quiero mi capítulo gratis"] }[post.cta];
-      const body = `${SEO_NAV}<main><article><p><a href="/blog">Blog</a> · ${BLOG_CATEGORY_LABELS[post.category]}</p><h1>${escapeHtml(post.title)}</h1>${post.published_at ? `<p>Publicado el <time datetime="${escapeHtml(post.published_at)}">${escapeHtml(new Intl.DateTimeFormat("es-MX", { timeZone: TZ, dateStyle: "long" }).format(new Date(post.published_at)))}</time> por <a href="/sobre-mi">Silvia Mercado</a></p>` : ""}${post.cover_url ? `<img src="${escapeHtml(post.cover_url)}" alt="${escapeHtml(post.title)}" />` : ""}${renderMarkdownServer(post.body_md)}<p><a href="${cta[0]}">${cta[1]}</a></p></article></main>${SEO_FOOTER}`;
+      const cover = post.cover
+        ? `<img src="${escapeHtml(post.cover.src)}" srcset="${escapeHtml(post.cover.srcset)}" sizes="(min-width: 768px) 768px, 100vw" width="${post.cover.width}" height="${post.cover.height}" alt="${escapeHtml(post.cover.alt ?? post.cover_alt ?? "")}" />`
+        : post.cover_url ? `<img src="${escapeHtml(post.cover_url)}" alt="${escapeHtml(post.cover_alt ?? post.title)}" />` : "";
+      const toc = post.toc.length >= 3 ? `<nav aria-label="Contenido"><p>En este artículo</p><ol>${post.toc.map((t) => `<li><a href="#${escapeHtml(t.id)}">${escapeHtml(t.text)}</a></li>`).join("")}</ol></nav>` : "";
+      const tags = post.tags.length ? `<p>Temas: ${post.tags.map((t) => `<a href="/blog/tema/${escapeHtml(t.slug)}" rel="tag">${escapeHtml(t.name)}</a>`).join(", ")}</p>` : "";
+      const author = `<aside><p><strong><a href="/sobre-mi" rel="author">Silvia Mercado</a></strong>, coach financiera certificada (CNSG), autora de <a href="/libro">Finanzas Felices</a> y asesora de más de 1,000 personas.</p></aside>`;
+      const more = related.length ? `<section><h2>Artículos relacionados</h2><ul>${related.map(postCard).join("")}</ul></section>` : "";
+      const body = `${SEO_NAV}<main><article><p><a href="/blog">Blog</a> · <a href="/blog?categoria=${post.category}">${BLOG_CATEGORY_LABELS[post.category]}</a></p><h1>${escapeHtml(post.title)}</h1><p>${post.published_at ? `Publicado el <time datetime="${escapeHtml(post.published_at)}">${escapeHtml(longDate(post.published_at))}</time> por <a href="/sobre-mi">Silvia Mercado</a> · ` : ""}${post.reading_minutes} min de lectura</p>${cover}${toc}${post.body_html}${tags}<p><a href="${cta[0]}">${cta[1]}</a></p>${author}</article>${more}</main>${SEO_FOOTER}`;
       htmlCache(res, true);
       res.type("html").send(renderSeoPage(head, body));
     }),
@@ -3705,6 +4465,18 @@ function buildApp(): Express {
   );
 
   // ── Admin ──
+  const messagesGrid = {
+    contact: gridHandler<ContactMessage>("contact", {
+      legacyKey: "contact",
+      filename: "mensajes",
+      csv: [["fecha", (m) => m.created_at], ["nombre", (m) => m.name], ["correo", (m) => m.email], ["telefono", (m) => m.phone], ["tema", (m) => m.topic], ["mensaje", (m) => m.message], ["estado", (m) => m.status]],
+    }),
+    corporate: gridHandler<CorporateLead>("corporate", {
+      legacyKey: "corporate",
+      filename: "empresas",
+      csv: [["fecha", (m) => m.created_at], ["empresa", (m) => m.company], ["contacto", (m) => m.contact_name], ["correo", (m) => m.email], ["telefono", (m) => m.phone], ["empleados", (m) => m.employees_range], ["formato", (m) => m.format], ["temas", (m) => m.topics.join(" | ")], ["ciudad", (m) => m.city], ["fecha_tentativa", (m) => m.tentative_date], ["estado", (m) => m.status]],
+    }),
+  } as const;
   const adm = {
     dashboard: requireAdmin("dashboard"),
     orders: requireAdmin("orders"),
@@ -3732,8 +4504,11 @@ function buildApp(): Express {
   app.get(
     "/api/admin/team",
     adm.team,
-    h(async (_req, res) => {
-      res.json({ admins: (await repo().listAdmins()).map(toAdminMember) });
+    gridHandler<AdminMember>("admins", {
+      legacyKey: "admins",
+      filename: "equipo",
+      toDto: (rows: AdminRow[]) => rows.map(toAdminMember),
+      csv: [["correo", (a) => a.email], ["nombre", (a) => [a.first_name, a.last_name].filter(Boolean).join(" ")], ["rol", (a) => a.role], ["activo", (a) => (a.active ? "si" : "no")], ["ultimo_acceso", (a) => a.last_login_at]],
     }),
   );
 
@@ -3793,13 +4568,18 @@ function buildApp(): Express {
   app.get(
     "/api/admin/orders",
     adm.orders,
-    h(async (req, res) => {
-      const r = repo();
-      const status = String(req.query.status || "");
-      const valid: OrderStatus[] = ["pending", "paid", "fulfilled", "shipped", "cancelled", "refunded", "expired"];
-      const orders = await r.listOrders({ status: valid.includes(status as OrderStatus) ? (status as OrderStatus) : undefined, statuses: status ? undefined : ["paid", "fulfilled", "shipped", "refunded", "cancelled"], limit: 300 });
-      const items = await r.getOrderItems(orders.map((o) => o.id));
-      res.json({ orders: await Promise.all(orders.map((o) => orderToDto(o, items.get(o.id) ?? []))) });
+    gridHandler<Order>("orders", {
+      legacyKey: "orders",
+      filename: "pedidos",
+      toDto: async (rows: OrderRow[]) => {
+        const items = await repo().getOrderItems(rows.map((o) => o.id));
+        return Promise.all(rows.map((o) => orderToDto(o, items.get(o.id) ?? [])));
+      },
+      csv: [
+        ["pedido", (o) => o.order_number], ["fecha", (o) => o.created_at], ["estado", (o) => o.status], ["cliente", (o) => o.contact_name], ["correo", (o) => o.contact_email], ["telefono", (o) => o.contact_phone],
+        ["productos", (o) => o.items.map((i) => i.name).join(" | ")], ["subtotal", (o) => money(o.subtotal_cents)], ["envio", (o) => money(o.shipping_cents)], ["descuento", (o) => money(o.discount_cents)], ["cupon", (o) => o.coupon_code], ["total", (o) => money(o.total_cents)],
+        ["metodo", (o) => o.payment_method], ["pagado", (o) => o.paid_at], ["paqueteria", (o) => o.carrier], ["guia", (o) => o.tracking_number], ["factura_rfc", (o) => o.invoice?.rfc], ["factura_enviada", (o) => o.invoice_sent_at],
+      ],
     }),
   );
 
@@ -3852,14 +4632,11 @@ function buildApp(): Express {
   app.get(
     "/api/admin/bookings",
     adm.agenda,
-    h(async (req, res) => {
-      const scope = req.query.scope === "past" ? "past" : "upcoming";
-      const now = new Date().toISOString();
-      const rows =
-        scope === "upcoming"
-          ? await repo().listBookings({ from: now, statuses: ["confirmed"], limit: 300 })
-          : await repo().listBookings({ to: now, statuses: ["confirmed", "completed", "cancelled", "no_show"], desc: true, limit: 300 });
-      res.json({ bookings: rows.map(toBookingDto) });
+    gridHandler<Booking>("bookings", {
+      legacyKey: "bookings",
+      filename: "citas",
+      toDto: (rows: BookingRow[]) => rows.map(toBookingDto),
+      csv: [["inicio", (b) => b.starts_at], ["fin", (b) => b.ends_at], ["servicio", (b) => b.product_name], ["cliente", (b) => b.customer_name], ["correo", (b) => b.customer_email], ["telefono", (b) => b.customer_phone], ["estado", (b) => b.status], ["objetivo", (b) => b.goal], ["reprogramaciones", (b) => b.reschedule_count]],
     }),
   );
 
@@ -3925,35 +4702,36 @@ function buildApp(): Express {
     }),
   );
 
-  app.get(
-    "/api/admin/leads",
-    adm.leads,
-    h(async (_req, res) => {
-      const leads = await repo().listLeads(1000);
-      res.json({ leads: leads.map(({ confirm_token_hash, unsubscribe_token, nurture_last_at, unsubscribed_at, ...l }) => l) });
-    }),
-  );
+  const leadsGrid = (forceCsv: boolean) =>
+    gridHandler<ReturnType<typeof leadDto>>("leads", {
+      legacyKey: "leads",
+      // Same file name as the export always had (people may have scripts / bookmarks).
+      filename: "leads",
+      forceCsv,
+      toDto: (rows: LeadRow[]) => rows.map(leadDto),
+      csv: [["email", (l) => l.email], ["nombre", (l) => l.first_name], ["origen", (l) => l.source], ["estado", (l) => l.status], ["correos_enviados", (l) => l.nurture_step], ["confirmado", (l) => l.confirmed_at], ["creado", (l) => l.created_at]],
+    });
+  app.get("/api/admin/leads", adm.leads, leadsGrid(false));
 
-  app.get(
-    "/api/admin/leads.csv",
-    adm.leads,
-    h(async (_req, res) => {
-      const leads = await repo().listLeads(10000);
-      const lines = [["email", "nombre", "origen", "estado", "confirmado", "creado"].join(","), ...leads.map((l) => [l.email, l.first_name, l.source, l.status, l.confirmed_at, l.created_at].map(csvCell).join(","))];
-      res.set("Content-Type", "text/csv; charset=utf-8");
-      res.set("Content-Disposition", `attachment; filename="leads-${localDate(new Date())}.csv"`);
-      res.send(`\uFEFF${lines.join("\n")}`);
-    }),
-  );
+  // Old export URL keeps working (same filters, same columns).
+  app.get("/api/admin/leads.csv", adm.leads, leadsGrid(true));
 
   app.get(
     "/api/admin/messages",
     adm.messages,
-    h(async (_req, res) => {
-      const r = repo();
-      const [contact, corporate] = await Promise.all([r.listContactMessages(300), r.listCorporateRequests(300)]);
-      res.json({ contact, corporate });
-    }),
+    async (req: Request, res: Response, next: NextFunction) => {
+      // ?type=corporate → company requests; anything else → contact form messages. Both report their "new" counts (tab badges).
+      try {
+        const type = req.query.type === "corporate" ? "corporate" : "contact";
+        const now = new Date().toISOString();
+        const countNew = async (e: GridEntity) => (await repo().grid(e, { q: "", filters: { status: "new" }, sort: "", dir: "desc", limit: 1, offset: 0, now })).total;
+        const [newContact, newCorporate] = await Promise.all([countNew("contact"), countNew("corporate")]);
+        res.set("X-New-Contact", String(newContact)).set("X-New-Corporate", String(newCorporate));
+        messagesGrid[type](req, res, next);
+      } catch (e) {
+        next(e);
+      }
+    },
   );
 
   app.patch(
@@ -4052,8 +4830,10 @@ function buildApp(): Express {
   app.get(
     "/api/admin/coupons",
     adm.coupons,
-    h(async (_req, res) => {
-      res.json({ coupons: await repo().listCoupons() });
+    gridHandler<Coupon>("coupons", {
+      legacyKey: "coupons",
+      filename: "cupones",
+      csv: [["codigo", (c) => c.code], ["descripcion", (c) => c.description], ["tipo", (c) => c.discount_type], ["valor", (c) => (c.discount_type === "fixed" ? money(c.discount_value) : c.discount_value)], ["usos", (c) => c.uses_count], ["max_usos", (c) => c.max_uses], ["vence", (c) => c.expires_at], ["activo", (c) => (c.active ? "si" : "no")]],
     }),
   );
 
@@ -4098,8 +4878,10 @@ function buildApp(): Express {
   app.get(
     "/api/admin/testimonials",
     adm.testimonials,
-    h(async (_req, res) => {
-      res.json({ testimonials: await repo().listTestimonials(false) });
+    gridHandler<Testimonial>("testimonials", {
+      legacyKey: "testimonials",
+      filename: "testimonios",
+      csv: [["nombre", (x) => x.first_name], ["ciudad", (x) => x.city], ["testimonio", (x) => x.quote], ["permiso", (x) => (x.permission_confirmed ? "si" : "no")], ["publicado", (x) => (x.published ? "si" : "no")], ["orden", (x) => x.sort_order]],
     }),
   );
 
@@ -4141,8 +4923,10 @@ function buildApp(): Express {
   app.get(
     "/api/admin/blog",
     adm.blog,
-    h(async (_req, res) => {
-      res.json({ posts: await repo().listBlogPosts({ publishedOnly: false, limit: 500 }) });
+    gridHandler<BlogPostSummary>("posts", {
+      legacyKey: "posts",
+      filename: "blog",
+      csv: [["titulo", (p) => p.title], ["slug", (p) => p.slug], ["categoria", (p) => p.category], ["estado", (p) => p.status], ["publicado", (p) => p.published_at], ["actualizado", (p) => p.updated_at]],
     }),
   );
 
@@ -4150,12 +4934,18 @@ function buildApp(): Express {
     "/api/admin/blog/:id",
     adm.blog,
     h(async (req, res) => {
-      const post = await repo().getBlogPost(parseId(req.params.id));
-      if (!post) throw new HttpError(404, "errors.notFound");
-      res.json({ post });
+      const row = await repo().getBlogPost(parseId(req.params.id));
+      if (!row) throw new HttpError(404, "errors.notFound");
+      res.json({ post: await blogPostDto(row) });
     }),
   );
 
+  const REVISIONS_KEPT = 30;
+  /**
+   * Create / update a post. Optimistic locking (expected_updated_at), a revision per manual save
+   * (autosaves of drafts don't flood the history), old slug → 301, original publish date kept,
+   * scheduled posts carry their go-live time as published_at.
+   */
   const saveBlog = async (req: AuthedRequest, id: number | null) => {
     const v = validateBlogPost(req.body);
     if (!v.ok) throw new HttpError(400, v.error);
@@ -4164,11 +4954,68 @@ function buildApp(): Express {
     if (clash && clash.id !== id) throw new HttpError(409, "errors.slugTaken");
     const prev = id ? await r.getBlogPost(id) : null;
     if (id && !prev) throw new HttpError(404, "errors.notFound");
-    // Keep the original publish date when editing a published post.
-    const value = { ...v.value, published_at: v.value.status === "published" ? prev?.published_at || v.value.published_at : null };
+    if (prev && req.body?.expected_updated_at && new Date(req.body.expected_updated_at).getTime() !== new Date(prev.updated_at).getTime()) throw new HttpError(409, "errors.blogConflict");
+    if (req.body?.autosave && v.value.status !== "draft") throw new HttpError(400, "errors.autosaveDraftOnly");
+    if (v.value.cover_media_id && !(await r.getMedia(v.value.cover_media_id))) throw new HttpError(400, "validation.url");
+    const published_at =
+      v.value.status === "published" ? (prev?.status === "published" && prev.published_at) || new Date().toISOString()
+      : v.value.status === "scheduled" ? v.value.scheduled_at
+      : null;
+    const value = { ...v.value, published_at };
     const newId = id ? ((await r.updateBlogPost(id, value)), id) : await r.createBlogPost(value);
-    return (await r.getBlogPost(newId))!;
+    if (prev && prev.slug !== value.slug && isPostVisible(prev)) await r.recordSlugChange(prev.slug, value.slug, newId);
+    if (!req.body?.autosave) {
+      const { tags, ...rest } = value;
+      await r.addBlogRevision(newId, { ...rest, tags: tags.map((t) => t.name) }, req.admin?.id ?? null, REVISIONS_KEPT);
+    }
+    if (isPostVisible(value) || (prev && isPostVisible(prev))) void requestRebuild("blog"); // home / blog teasers
+    return blogPostDto((await r.getBlogPost(newId))!);
   };
+
+  app.get(
+    "/api/admin/blog/:id/revisions",
+    adm.blog,
+    h(async (req, res) => {
+      const rows = await repo().listBlogRevisions(parseId(req.params.id));
+      res.json({ revisions: rows.map((x) => ({ id: x.id, created_at: x.created_at, admin_name: x.admin_name, title: String(x.snapshot.title ?? "") })) satisfies BlogRevision[] });
+    }),
+  );
+
+  app.get(
+    "/api/admin/blog/:id/revisions/:rid",
+    adm.blog,
+    h(async (req, res) => {
+      const rev = await repo().getBlogRevision(parseId(req.params.rid));
+      if (!rev || rev.post_id !== parseId(req.params.id)) throw new HttpError(404, "errors.notFound");
+      res.json({ snapshot: rev.snapshot });
+    }),
+  );
+
+  // ── Media (editor + cover uploads): raw image bytes, optimized + stored in Vercel Blob ──
+  app.post(
+    "/api/admin/media",
+    adm.blog,
+    express.raw({ type: ["image/jpeg", "image/png", "image/webp", "image/avif", "image/heic", "image/heif"], limit: MEDIA_MAX_BYTES }),
+    h(async (req, res) => {
+      if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(415, "errors.imageType");
+      let alt: string | null = null;
+      try {
+        alt = req.get("x-alt-text") ? decodeURIComponent(String(req.get("x-alt-text"))) : null;
+      } catch {
+        alt = null;
+      }
+      const media = await processImage(req.body, alt, req.admin?.id ?? null);
+      res.status(201).json({ media: mediaDto(media) });
+    }),
+  );
+
+  app.get(
+    "/api/admin/media",
+    adm.blog,
+    h(async (_req, res) => {
+      res.json({ media: (await repo().listMedia(60)).map(mediaDto) });
+    }),
+  );
 
   app.post(
     "/api/admin/blog",
@@ -4209,7 +5056,10 @@ function buildApp(): Express {
       const now = new Date();
       const expired = await expireStaleHolds(now);
       const reminders = await runBookingReminders(now);
-      res.json({ ok: true, reminders, expired });
+      // Scheduled posts are already visible once due (queries check scheduled_at); this makes it official.
+      const published = await repo().publishDueBlogPosts(now.toISOString());
+      if (published) void requestRebuild("blog-scheduled");
+      res.json({ ok: true, reminders, expired, published });
     }),
   );
 

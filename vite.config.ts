@@ -13,7 +13,7 @@ export default defineConfig(() => ({
   server: {
     host: "::",
     port: 8080,
-    proxy: {
+    proxy: process.env.E2E === "1" ? undefined : {
       "/api": { target: `http://localhost:${API_PORT}`, changeOrigin: true, secure: false },
       "/sitemap.xml": { target: `http://localhost:${API_PORT}`, changeOrigin: true, secure: false },
     },
@@ -38,7 +38,8 @@ export default defineConfig(() => ({
       },
     },
   },
-  plugins: [react(), expressPlugin()],
+  // E2E (scripts/e2e-server.ts) mounts the API itself on the in-memory database: no proxy, no dev API.
+  plugins: process.env.E2E === "1" ? [react()] : [react(), expressPlugin()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./client"),

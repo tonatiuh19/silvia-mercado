@@ -61,7 +61,9 @@ export async function purgeTestLeftovers(pool: Pool, opts: { dryRun?: boolean; p
   await pool.query(`DELETE FROM contact_messages WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM corporate_requests WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM email_log WHERE ${emailWhere("to_email")}`, EMAIL_LIKE);
-  await pool.query(`DELETE FROM blog_posts WHERE slug LIKE ?`, [`${TEST_PREFIX}%`]);
+  await pool.query(`DELETE FROM blog_posts WHERE slug LIKE ?`, [`${TEST_PREFIX}%`]); // tags links, revisions, redirects cascade
+  await pool.query(`DELETE FROM blog_tags WHERE slug LIKE ?`, [`${TEST_PREFIX}%`]);
+  await pool.query(`DELETE FROM media WHERE sha LIKE ?`, [`${TEST_PREFIX}%`]);
   await pool.query(`DELETE FROM testimonials WHERE first_name LIKE ?`, [`${TEST_PREFIX}%`]);
   await pool.query(`DELETE FROM availability_blocks WHERE reason LIKE ?`, [`${TEST_PREFIX}%`]);
   await pool.query(`DELETE FROM stripe_events WHERE event_id LIKE ?`, [`evt_${TEST_PREFIX}%`]);
@@ -81,7 +83,7 @@ async function purgeRun(pool: Pool, prefix: string): Promise<Leftovers> {
   await pool.query(`DELETE FROM admins WHERE email LIKE ?`, like);
   await pool.query(`DELETE FROM coupon_redemptions WHERE coupon_id IN (SELECT id FROM coupons WHERE code LIKE ?)`, like);
   await pool.query(`DELETE FROM coupons WHERE code LIKE ?`, like);
-  for (const [table, col] of [["leads", "email"], ["contact_messages", "email"], ["corporate_requests", "email"], ["email_log", "to_email"], ["blog_posts", "slug"], ["testimonials", "first_name"], ["availability_blocks", "reason"], ["system_settings", "setting_key"]]) {
+  for (const [table, col] of [["leads", "email"], ["contact_messages", "email"], ["corporate_requests", "email"], ["email_log", "to_email"], ["blog_posts", "slug"], ["blog_tags", "slug"], ["media", "sha"], ["testimonials", "first_name"], ["availability_blocks", "reason"], ["system_settings", "setting_key"]]) {
     await pool.query(`DELETE FROM \`${table}\` WHERE \`${col}\` LIKE ?`, like);
   }
   await pool.query(`DELETE FROM stripe_events WHERE event_id LIKE ?`, [`evt_${prefix}%`]);

@@ -104,3 +104,9 @@ export function shortDay(iso: string): string {
 
 /** Capitalize only the first letter ("diciembre de 2026" → "Diciembre de 2026"). */
 export const capFirst = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** ISO → "2027-03-10T10:00" in Mexico City, for <input type="datetime-local">. */
+export function isoToLocalInput(iso: string): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}

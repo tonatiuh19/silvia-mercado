@@ -44,7 +44,7 @@ export const inputClass =
  * The label names the control (htmlFor); hint / error are linked with aria-describedby so screen readers
  * announce them without making them part of the field's name.
  */
-export function Field({ label, error, hint, children, className, optional }: { label: string; error?: string | false; hint?: string; children: ReactElement; className?: string; optional?: boolean }) {
+export function Field({ label, error, hint, children, className, optional }: { label: ReactNode; error?: string | false; hint?: string; children: ReactElement; className?: string; optional?: boolean }) {
   const { t } = useTranslation();
   const id = useId();
   const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;

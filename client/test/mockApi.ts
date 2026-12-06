@@ -13,8 +13,11 @@ export function mockApi(routes: Record<string, Handler>) {
   const calls: Call[] = [];
   const adapter: AxiosAdapter = async (config) => {
     const method = (config.method || "get").toUpperCase();
-    const url = String(config.url || "");
-    const body = config.data ? JSON.parse(String(config.data)) : undefined;
+    // Grids put their state in the query string: match on the path, expose the query as params.
+    const [url, qs = ""] = String(config.url || "").split("?");
+    // JSON bodies are parsed; binary uploads (File / Blob, e.g. images) are passed through as-is.
+    const body = typeof config.data === "string" ? JSON.parse(config.data) : config.data;
+    config.params = { ...Object.fromEntries(new URLSearchParams(qs)), ...(config.params ?? {}) };
     calls.push({ method, url, body, params: config.params });
     const key = Object.keys(routes).find((k) => {
       const [m, pattern] = k.split(" ");
@@ -85,3 +88,16 @@ export const adminSignedIn = (role: "owner" | "admin" | "content" = "owner") => 
     admin: { user: { id: 1, email: "silvia@example.com", first_name: "Silvia", last_name: "Mercado", phone: null, role }, bootstrapped: true, loadingMe: false, pendingEmail: null, requesting: false, verifying: false, error: null },
   },
 });
+
+/** A server grid page (api/index.ts gridHandler): rows + total + paging, plus the legacy list key. */
+export const gridPage = <T,>(list: T[], legacyKey = "rows", extra: { total?: number; page?: number; page_size?: number } = {}) => {
+  // Copy: the store freezes what it receives, and specs keep mutating their own arrays.
+  const rows = [...list];
+  return {
+  rows,
+  total: extra.total ?? rows.length,
+  page: extra.page ?? 1,
+  page_size: extra.page_size ?? 25,
+  [legacyKey]: rows,
+  };
+};

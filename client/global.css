@@ -173,6 +173,80 @@
   height: 1px;
   background: hsl(var(--border));
 }
+/* Rich editor output (TipTap → sanitized on the server). */
+.prose-article h2,
+.prose-article h3 {
+  scroll-margin-top: 6rem; /* table-of-contents jumps clear the sticky header */
+}
+.prose-article figure {
+  margin-top: 1.75em;
+  margin-bottom: 1.75em;
+}
+.prose-article figure img,
+.prose-article > img {
+  width: 100%;
+  height: auto;
+  border-radius: 1.25rem;
+}
+.prose-article figcaption {
+  margin-top: 0.6rem;
+  text-align: center;
+  font-size: 0.875rem;
+  color: rgb(100 116 139);
+}
+.prose-article mark {
+  padding: 0 0.15em;
+  border-radius: 0.25rem;
+  background: hsl(330 100% 92%);
+  color: inherit;
+}
+.prose-article code {
+  padding: 0.1em 0.35em;
+  border-radius: 0.375rem;
+  background: hsl(213 100% 96%);
+  font-size: 0.9em;
+}
+.prose-article aside.callout {
+  padding: 1rem 1.25rem;
+  border-left: 4px solid hsl(213 91% 25%);
+  border-radius: 0 1rem 1rem 0;
+  background: hsl(213 100% 97%);
+}
+.prose-article aside.callout-tip {
+  border-left-color: hsl(152 60% 38%);
+  background: hsl(152 60% 96%);
+}
+.prose-article aside.callout-warning {
+  border-left-color: hsl(330 87% 55%);
+  background: hsl(330 100% 97%);
+}
+.prose-article iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  border: 0;
+  border-radius: 1rem;
+}
+.prose-article table {
+  display: block;
+  width: 100%;
+  overflow-x: auto; /* wide tables scroll inside themselves; the page never scrolls sideways */
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+.prose-article th,
+.prose-article td {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid hsl(var(--border));
+  text-align: left;
+  vertical-align: top;
+}
+.prose-article th {
+  background: hsl(213 100% 97%);
+  font-weight: 600;
+}
+
 
 /* ── OTP code boxes (passwordless sign-in) ─────────────────────────────── */
 .otp-code {
@@ -466,6 +540,100 @@
 .site-main {
   min-height: 100vh;
   min-height: 100svh;
+}
+
+/* Admin grid table (client/components/admin/AdminGrid.tsx): a real table on wide screens; on phones each
+   row becomes a card and every cell shows its column name (data-label). */
+.admin-table-wrap {
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px hsl(var(--border));
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.admin-table th {
+  padding: 0.8rem 1rem;
+  text-align: left;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(100 116 139);
+  background: hsl(213 100% 97%);
+  white-space: nowrap;
+}
+.admin-table td {
+  padding: 0.85rem 1rem;
+  border-top: 1px solid hsl(var(--border));
+  color: hsl(213 64% 10%);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.admin-table tr.is-clickable {
+  cursor: pointer;
+}
+.admin-table tbody tr:hover td {
+  background: hsl(213 100% 98.5%);
+}
+@media (max-width: 767px) {
+  .admin-table-wrap {
+    background: transparent;
+    box-shadow: none;
+  }
+  .admin-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .admin-table,
+  .admin-table tbody,
+  .admin-table tr,
+  .admin-table td {
+    display: block;
+    width: 100%;
+  }
+  .admin-table tr {
+    margin-bottom: 0.75rem;
+    padding: 0.85rem 1rem;
+    border-radius: 1.25rem;
+    background: #fff;
+    box-shadow: inset 0 0 0 1px hsl(var(--border));
+  }
+  .admin-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.35rem 0;
+    border: 0;
+    text-align: right;
+  }
+  .admin-table td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: rgb(100 116 139);
+    text-align: left;
+  }
+  .admin-table td.is-primary {
+    padding-bottom: 0.5rem;
+    font-size: 1rem;
+    text-align: left;
+  }
+  .admin-table td.is-primary::before {
+    display: none;
+  }
+  .admin-table tbody tr:hover td {
+    background: transparent;
+  }
 }
 
 .sk {

@@ -1,23 +1,25 @@
-import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
+import type { BlogCategory, BlogPostSummary } from "@shared/api";
 import { PortalPage } from "@/components/portal/PortalShell";
 import { btnSmall } from "@/components/site/primitives";
+import { GridTable, GridToolbar, useAdminGrid, type GridColumn } from "@/components/admin/AdminGrid";
 import { cn } from "@/lib/cn";
 import { formatShortDate } from "@/lib/format";
-import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { fetchAdminPosts } from "@/store/slices/adminSlice";
-import { ListSkeleton } from "@/components/ui/Skeleton";
+
+const CATEGORIES: BlogCategory[] = ["ahorro", "inversion", "deudas", "retiro", "habitos"];
 
 export default function AdminBlog() {
   const { t } = useTranslation();
-  const dispatch = useAppDispatch();
-  const posts = useAppSelector((s) => s.admin.posts);
-  const loaded = useAppSelector((s) => s.admin.loaded);
-  useEffect(() => {
-    void dispatch(fetchAdminPosts());
-  }, [dispatch]);
+  const g = useAdminGrid("posts", "/admin/blog", { filters: ["status", "category"] });
+  const columns: GridColumn<BlogPostSummary>[] = [
+    { key: "title", label: t("admin.blog.colTitle"), sort: "title", primary: true, render: (p) => p.title },
+    { key: "category", label: t("admin.blog.colCategory"), render: (p) => t(`blog.categories.${p.category}`) },
+    { key: "status", label: t("common.status"), render: (p) => <span className={cn("font-semibold", p.status === "published" ? "text-emerald-700" : "text-pink-ink")}>{t(`admin.blog.statuses.${p.status}`)}</span> },
+    { key: "published", label: t("admin.blog.colPublished"), sort: "published_at", render: (p) => (p.published_at ? formatShortDate(p.published_at) : "—") },
+    { key: "updated", label: t("admin.blog.colUpdated"), sort: "updated_at", render: (p) => formatShortDate(p.updated_at) },
+  ];
   return (
     <PortalPage
       title={t("admin.nav.blog")}
@@ -27,27 +29,15 @@ export default function AdminBlog() {
         </Link>
       }
     >
-      {!loaded["admin/posts"] ? (
-        <ListSkeleton rows={4} />
-      ) : !posts.length ? (
-        <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.blog.empty")}</p>
-      ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-3xl bg-white ring-1 ring-border">
-          {posts.map((p) => (
-            <li key={p.id}>
-              <Link to={`/admin/blog/${p.id}`} className="flex min-w-0 items-center gap-3 p-4 hover:bg-secondary">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-navy-950">{p.title}</p>
-                  <p className="text-sm text-slate-500">
-                    <span className={cn("font-semibold", p.status === "published" ? "text-emerald-700" : "text-pink-ink")}>{t(`admin.blog.statuses.${p.status}`)}</span> · {t(`blog.categories.${p.category}`)} · {formatShortDate(p.published_at || p.updated_at)}
-                  </p>
-                </div>
-                <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
+      <GridToolbar
+        api={g}
+        searchPlaceholder={t("admin.blog.search")}
+        filters={[
+          { key: "status", label: t("common.status"), options: (["draft", "scheduled", "published"] as const).map((s) => ({ value: s, label: t(`admin.blog.statuses.${s}`) })) },
+          { key: "category", label: t("admin.blog.colCategory"), options: CATEGORIES.map((c) => ({ value: c, label: t(`blog.categories.${c}`) })) },
+        ]}
+      />
+      <GridTable api={g} columns={columns} empty={t("admin.blog.empty")} rowHref={(p) => `/admin/blog/${p.id}`} />
     </PortalPage>
   );
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import "@/i18n";
 import { renderApp } from "@/test/render";
-import { SETTINGS, adminSignedIn, mockApi, order, signedIn } from "@/test/mockApi";
+import { SETTINGS, adminSignedIn, mockApi, order, signedIn, gridPage } from "@/test/mockApi";
 import { ListSkeleton, PortalShellSkeleton, SkeletonRegion, Sk } from "./Skeleton";
 import CuentaPedidos from "@/pages/cuenta/Pedidos";
 import CuentaSesiones from "@/pages/cuenta/Sesiones";
@@ -55,12 +55,12 @@ describe("Skeleton primitives", () => {
 
 type Case = [name: string, ui: ReactElement, route: string, empty: string, data: unknown, state?: object];
 const ADMIN_LISTS: Case[] = [
-  ["Citas", <AdminCitas />, "GET /admin/bookings", "Aún no hay citas", { bookings: [] }],
-  ["Contactos", <AdminContactos />, "GET /admin/leads", "Aún no hay contactos.", { leads: [] }],
-  ["Blog", <AdminBlog />, "GET /admin/blog", "", { posts: [] }],
-  ["Testimonios", <AdminTestimonios />, "GET /admin/testimonials", "", { testimonials: [] }],
-  ["Cupones", <AdminCupones />, "GET /admin/coupons", "", { coupons: [] }],
-  ["Mensajes", <AdminMensajes />, "GET /admin/messages", "", { contact: [], corporate: [] }],
+  ["Citas", <AdminCitas />, "GET /admin/bookings", "Aún no hay citas", gridPage([], "bookings")],
+  ["Contactos", <AdminContactos />, "GET /admin/leads", "Aún no hay contactos.", gridPage([], "leads")],
+  ["Blog", <AdminBlog />, "GET /admin/blog", "", gridPage([], "posts")],
+  ["Testimonios", <AdminTestimonios />, "GET /admin/testimonials", "", gridPage([], "testimonials")],
+  ["Cupones", <AdminCupones />, "GET /admin/coupons", "", gridPage([], "coupons")],
+  ["Mensajes", <AdminMensajes />, "GET /admin/messages", "", gridPage([], "contact")],
 ];
 
 describe("admin lists: skeleton first, never a flash of 'empty'", () => {
@@ -93,11 +93,11 @@ describe("customer account", () => {
 
   it("Resumen: no '(0)' counters while orders and sessions load", async () => {
     const o = deferred<{ data: unknown }>();
-    mockApi({ "GET /me/orders": () => o.promise, "GET /me/bookings": () => ({ data: { bookings: [] } }) });
+    mockApi({ "GET /me/orders": () => o.promise, "GET /me/bookings": () => ({ data: gridPage([], "bookings") }) });
     renderApp(<CuentaResumen />, { state: signedIn() as any });
     expect(skeleton()).toBeInTheDocument();
     expect(screen.queryByText(/\(0\)/)).toBeNull();
-    await act(async () => o.resolve({ data: { orders: [order()] } }));
+    await act(async () => o.resolve({ data: gridPage([order()], "orders") }));
     expect(await screen.findByText(/\(1\)/)).toBeInTheDocument();
     expect(skeleton()).toBeNull();
   });

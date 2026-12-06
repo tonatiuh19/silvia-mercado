@@ -18,11 +18,11 @@ export default function Dashboard() {
     ? [
         ["admin.stats.revenue", formatMXN(stats.revenue_month_cents), "/admin/pedidos"],
         ["admin.stats.orders", String(stats.orders_paid_month), "/admin/pedidos"],
-        ["admin.stats.toShip", String(stats.orders_to_ship), "/admin/pedidos?estado=paid"],
-        ["admin.stats.invoices", String(stats.invoices_pending), "/admin/pedidos"],
+        ["admin.stats.toShip", String(stats.orders_to_ship), "/admin/pedidos?status=to_ship"],
+        ["admin.stats.invoices", String(stats.invoices_pending), "/admin/pedidos?status=invoice_pending"],
         ["admin.stats.upcoming", String(stats.upcoming_bookings), "/admin/citas"],
-        ["admin.stats.messages", String(stats.messages_new), "/admin/mensajes"],
-        ["admin.stats.leads", String(stats.leads_confirmed), "/admin/contactos"],
+        ["admin.stats.messages", String(stats.messages_new), "/admin/mensajes?status=new"],
+        ["admin.stats.leads", String(stats.leads_confirmed), "/admin/contactos?status=confirmed"],
         ["admin.stats.leadsMonth", String(stats.leads_month), "/admin/contactos"],
       ]
     : [];

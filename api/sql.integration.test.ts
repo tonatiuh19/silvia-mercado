@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { __testSetPayments, __testSetRepo, createPool, createServer, createSqlRepo, sha256, type Repo } from "./index";
 import { createIntegrationTestPool, purgeTestLeftovers, TEST_PREFIX } from "./testDbCleanup";
-import { createFakePayments, futureWeekdaySlot } from "./testHelpers";
+import { createFakePayments, futureWeekdaySlot, blogWrite } from "./testHelpers";
 import type { Pool } from "mysql2/promise";
 
 const run = `${TEST_PREFIX}${Date.now()}-`;
@@ -97,7 +97,7 @@ describe("TiDB repo", () => {
   it("leads, content and stats round-trip", async () => {
     await repo.createLead({ email: email("lead"), first_name: "L", source: "newsletter", status: "pending", confirm_token_hash: sha256(`${run}c`), unsubscribe_token: `${run}`.slice(0, 32), confirmed_at: null, ip: null });
     expect((await repo.getLeadByConfirmHash(sha256(`${run}c`)))?.email).toBe(email("lead"));
-    const postId = await repo.createBlogPost({ slug: `${run}post`, title: "T", excerpt: "E", body_md: "B", category: "ahorro", cover_url: null, cta: "libro", status: "draft", published_at: null });
+    const postId = await repo.createBlogPost(blogWrite({ slug: `${run}post`, title: "T", excerpt: "E", status: "draft", published_at: null }));
     expect((await repo.getBlogPost(postId))?.status).toBe("draft");
     const tId = await repo.createTestimonial({ first_name: `${run}Ana`, city: null, quote: "Cita de prueba", photo_url: null, permission_confirmed: false, published: false, sort_order: 0 });
     expect((await repo.listTestimonials(true)).some((t) => t.id === tId)).toBe(false);

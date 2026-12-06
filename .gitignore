@@ -54,3 +54,6 @@ coverage
 
 # Mobile audit screenshots
 mobile-audit
+e2e-report
+test-results
+playwright/.cache

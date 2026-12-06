@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import type { Testimonial } from "@shared/api";
 import { PortalPage } from "@/components/portal/PortalShell";
 import { Field, FormError, Spinner, btnPrimary, btnSmall, inputClass } from "@/components/site/primitives";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { deleteTestimonial, fetchTestimonials, saveTestimonial } from "@/store/slices/adminSlice";
-import { ListSkeleton } from "@/components/ui/Skeleton";
+import { deleteTestimonial, saveTestimonial } from "@/store/slices/adminSlice";
+import { GridCards, GridToolbar, useAdminGrid } from "@/components/admin/AdminGrid";
 
 type Draft = Omit<Testimonial, "id">;
 const EMPTY: Draft = { first_name: "", city: "", quote: "", photo_url: "", permission_confirmed: false, published: false, sort_order: 0 };
@@ -14,12 +14,9 @@ const EMPTY: Draft = { first_name: "", city: "", quote: "", photo_url: "", permi
 export default function Testimonios() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { testimonials, saving, error } = useAppSelector((s) => s.admin);
-  const loaded = useAppSelector((s) => s.admin.loaded);
+  const { saving, error } = useAppSelector((s) => s.admin);
+  const g = useAdminGrid("testimonials", "/admin/testimonials", { filters: ["published", "permission"] });
   const [editing, setEditing] = useState<{ id: number | null; d: Draft } | null>(null);
-  useEffect(() => {
-    void dispatch(fetchTestimonials());
-  }, [dispatch]);
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setEditing((e) => (e ? { ...e, d: { ...e.d, [k]: v } } : e));
   return (
@@ -66,7 +63,10 @@ export default function Testimonios() {
               disabled={saving}
               onClick={async () => {
                 const r = await dispatch(saveTestimonial({ id: editing.id, body: { ...editing.d, city: editing.d.city || null, photo_url: editing.d.photo_url || null } }));
-                if (saveTestimonial.fulfilled.match(r)) setEditing(null);
+                if (saveTestimonial.fulfilled.match(r)) {
+                  setEditing(null);
+                  void g.reload();
+                }
               }}
             >
               {saving ? <Spinner /> : null} {t("common.save")}
@@ -77,32 +77,52 @@ export default function Testimonios() {
           </div>
         </div>
       ) : null}
-      {!loaded["admin/testimonials"] ? (
-        <ListSkeleton rows={3} actions={2} badge={false} />
-      ) : !testimonials.length ? (
-        <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.testimonials.empty")}</p>
-      ) : (
-        <ul className="grid gap-3 md:grid-cols-2">
-          {testimonials.map((x) => (
-            <li key={x.id} className="min-w-0 rounded-3xl bg-white p-5 ring-1 ring-border">
-              <p className="text-sm text-navy-950">“{x.quote}”</p>
-              <p className="mt-2 text-sm font-semibold text-navy-950">
-                {x.first_name}
-                {x.city ? `, ${x.city}` : ""}
-              </p>
-              <p className="text-xs text-slate-500">{x.published ? t("admin.testimonials.published") : t("admin.testimonials.hidden")}</p>
-              <div className="mt-3 flex gap-2">
-                <button type="button" className={btnSmall} onClick={() => setEditing({ id: x.id, d: { ...x } })}>
-                  {t("common.edit")}
-                </button>
-                <button type="button" className={btnSmall} onClick={() => window.confirm(t("common.confirmDelete")) && dispatch(deleteTestimonial(x.id))}>
-                  {t("common.delete")}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      <GridToolbar
+        api={g}
+        searchPlaceholder={t("admin.testimonials.search")}
+        filters={[
+          { key: "published", label: t("admin.testimonials.visibility"), options: [{ value: "yes", label: t("admin.testimonials.published") }, { value: "no", label: t("admin.testimonials.hidden") }] },
+          { key: "permission", label: t("admin.testimonials.permissionShort"), options: [{ value: "yes", label: t("admin.testimonials.permissionYes") }, { value: "no", label: t("admin.testimonials.permissionNo") }] },
+        ]}
+        sortOptions={[
+          { value: "order:asc", label: t("admin.testimonials.byOrder") },
+          { value: "name:asc", label: t("admin.testimonials.byName") },
+        ]}
+      />
+      <GridCards<Testimonial>
+        api={g}
+        empty={t("admin.testimonials.empty")}
+        rows={3}
+        render={(x) => (
+          <>
+            <p className="text-sm text-navy-950">“{x.quote}”</p>
+            <p className="mt-2 text-sm font-semibold text-navy-950">
+              {x.first_name}
+              {x.city ? `, ${x.city}` : ""}
+            </p>
+            <p className="text-xs text-slate-500">
+              {x.published ? t("admin.testimonials.published") : t("admin.testimonials.hidden")}
+              {!x.permission_confirmed ? ` · ${t("admin.testimonials.permissionNo")}` : ""}
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button type="button" className={btnSmall} onClick={() => setEditing({ id: x.id, d: { ...x } })}>
+                {t("common.edit")}
+              </button>
+              <button
+                type="button"
+                className={btnSmall}
+                onClick={async () => {
+                  if (!window.confirm(t("common.confirmDelete"))) return;
+                  await dispatch(deleteTestimonial(x.id));
+                  void g.reload();
+                }}
+              >
+                {t("common.delete")}
+              </button>
+            </div>
+          </>
+        )}
+      />
     </PortalPage>
   );
 }

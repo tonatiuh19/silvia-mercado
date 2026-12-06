@@ -3,6 +3,7 @@
  * Never touches the network: emails are dry-runs (notifySandbox under VITEST), payments are faked.
  */
 import type { AdminRole } from "../shared/api";
+import type { BlogWrite } from "./index";
 import request from "supertest";
 import type { Express } from "express";
 import {
@@ -144,3 +145,12 @@ export function futureWeekdaySlot(minDaysAhead = 3, time = "11:00"): string {
 
 export const json = (agent: ReturnType<typeof request.agent> | ReturnType<typeof request>, method: "post" | "put" | "patch" | "delete", url: string, body?: unknown) =>
   (agent as any)[method](url).set("Content-Type", "application/json").send(body ?? {});
+
+/** A complete post as the repo stores it (override what the test cares about). */
+export function blogWrite(over: Partial<BlogWrite & { published_at: string | null }> = {}): BlogWrite & { published_at: string | null } {
+  return {
+    slug: "ahorro-101", title: "Ahorro 101", excerpt: "Empieza hoy a ahorrar con un método simple.", body_html: "<h2 id=\"paso-1\">Paso 1</h2><p>Aparta antes de gastar.</p>", category: "ahorro", cover_url: null, cover_alt: null, cover_media_id: null, cta: "libro",
+    status: "published", scheduled_at: null, seo_title: null, seo_description: null, focus_keyword: null, word_count: 6, reading_minutes: 1, tags: [], published_at: "2030-01-01T12:00:00.000Z",
+    ...over,
+  };
+}

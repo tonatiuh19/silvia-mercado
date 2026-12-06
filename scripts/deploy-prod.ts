@@ -393,7 +393,7 @@ async function tagRelease(version: string): Promise<void> {
  * ~seconds, no DB writes). `--with-db-tests` also runs the TiDB integration suite (`npm run test:db`)
  * and purges its fixtures on pass, fail or Ctrl+C.
  */
-async function runPreDeployChecks(withDbTests: boolean) {
+async function runPreDeployChecks(withDbTests: boolean, skipE2e = false) {
   console.log(`\n🧪 Pre-deploy checks: api inline + typecheck + build + tests${withDbTests ? " + TiDB integration" : ""}...\n`);
 
   const inline = checkApiIndexInline();
@@ -422,6 +422,14 @@ async function runPreDeployChecks(withDbTests: boolean) {
     testsRunning = false;
   }
   console.log("\n✅ Tests passed (mocked services, no DB writes).\n");
+  if (!skipE2e) {
+    // Real browser, real app + API on the in-memory database (~1 min): catches UI ↔ API gaps before prod.
+    stage = "end-to-end tests";
+    await runCommand("npx", ["playwright", "test", "--reporter=line"]).catch(() => {
+      throw new Error("End-to-end tests failed. See e2e-report/ (npx playwright show-report e2e-report), or deploy with --skip-e2e in an emergency.");
+    });
+    console.log("\n✅ End-to-end tests passed (desktop + phone).\n");
+  }
   if (withDbTests) {
     // Integration tests write fixtures to the shared TiDB: purge whether they pass, fail, or are interrupted.
     testsRunning = true;
@@ -614,7 +622,9 @@ async function main() {
   const allowDirty = cliArgs.includes("--allow-dirty");
   // --with-db-tests: also run the TiDB integration suite (slower; writes + purges fixtures).
   const withDbTests = cliArgs.includes("--with-db-tests") || process.env.DEPLOY_DB_TESTS === "1";
-  const filteredArgs = cliArgs.filter((arg) => !["--skip-checks", "--allow-dirty", "--with-db-tests"].includes(arg));
+  // --skip-e2e: skip the Playwright suite (emergencies only; it runs by default and takes ~1 minute).
+  const skipE2e = cliArgs.includes("--skip-e2e");
+  const filteredArgs = cliArgs.filter((arg) => !["--skip-checks", "--allow-dirty", "--with-db-tests", "--skip-e2e"].includes(arg));
   const explicitVersion =
     filteredArgs.find((arg) => !arg.startsWith("-")) ?? "";
   const vercelArgs = explicitVersion
@@ -628,7 +638,7 @@ async function main() {
   await notify(`🧪 <b>${projectName} deploy</b>: checks started on <code>${(await git(["rev-parse", "--short", "HEAD"])).slice(0, 12)}</code>.`);
 
   if (!skipChecks) {
-    await runPreDeployChecks(withDbTests);
+    await runPreDeployChecks(withDbTests, skipE2e);
   } else {
     console.log(
       "\n⚠️  Skipping pre-deploy checks (--skip-checks / SKIP_DEPLOY_CHECKS).\n",

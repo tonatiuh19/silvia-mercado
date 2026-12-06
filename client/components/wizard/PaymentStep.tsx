@@ -13,7 +13,14 @@ import { Sk } from "@/components/ui/Skeleton";
 /** Stripe.js loads once per publishable key, only when the payment step opens. */
 const stripeCache = new Map<string, Promise<Stripe | null>>();
 const getStripe = (key: string) => {
-  if (!stripeCache.has(key)) stripeCache.set(key, loadStripe(key, { locale: "es-419" }));
+  if (!stripeCache.has(key)) {
+    // A failed load (ad blocker, firewall, flaky network) must not stay cached: "Reintentar" loads again.
+    const p = loadStripe(key, { locale: "es-419" }).catch((e) => {
+      stripeCache.delete(key);
+      throw e;
+    });
+    stripeCache.set(key, p);
+  }
   return stripeCache.get(key)!;
 };
 
@@ -192,7 +199,14 @@ export default function PaymentStep(props: PaymentStepProps) {
   const { t } = useTranslation();
   const { payment, onHoldExpired } = props;
   const [method, setMethod] = useState<"card" | "oxxo">("card");
-  const stripePromise = useMemo(() => (payment.publishable_key ? getStripe(payment.publishable_key) : Promise.resolve(null)), [payment.publishable_key]);
+  const [attempt, setAttempt] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Stripe.js comes from js.stripe.com: if it can't load, say so (with a retry) instead of an empty form.
+  const stripePromise = useMemo(
+    () => (payment.publishable_key ? getStripe(payment.publishable_key).catch(() => (setLoadFailed(true), null)) : Promise.resolve(null)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [payment.publishable_key, attempt],
+  );
   const left = useCountdown(payment.hold_expires_at);
 
   useEffect(() => {
@@ -200,6 +214,23 @@ export default function PaymentStep(props: PaymentStepProps) {
   }, [left, onHoldExpired]);
 
   if (!payment.publishable_key) return <FormError error="errors.paymentsUnavailable" />;
+  if (loadFailed)
+    return (
+      <div className="space-y-4 rounded-2xl bg-secondary p-5 text-center" role="alert">
+        <p className="font-semibold text-navy-950">{t("payment.loadFailedTitle")}</p>
+        <p className="text-sm text-slate-600">{t("payment.loadFailedText")}</p>
+        <button
+          type="button"
+          className={btnPrimary}
+          onClick={() => {
+            setLoadFailed(false);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          {t("payment.retry")}
+        </button>
+      </div>
+    );
   const mm = left != null ? Math.floor(left / 60000) : 0;
   const ss = left != null ? Math.floor((left % 60000) / 1000) : 0;
 

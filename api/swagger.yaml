@@ -262,6 +262,47 @@ paths:
         - { name: categoria, in: query, required: false, schema: { type: string } }
       responses: { "200": { description: text/html } }
 
+  /blog/tema/{tag}:
+    get:
+      tags: [Public]
+      summary: Server-rendered tag page (paged with ?pagina=)
+      parameters:
+        - { name: tag, in: path, required: true, schema: { type: string } }
+      responses: { "200": { description: text/html }, "404": { description: Unknown tag (noindex) } }
+
+  /blog/rss.xml:
+    get:
+      tags: [Public]
+      summary: RSS 2.0 feed of the latest 30 posts (full content, cover as media:content)
+      responses: { "200": { description: application/rss+xml } }
+
+  /api/admin/blog/{id}/revisions:
+    get:
+      tags: [Admin]
+      summary: Saved versions of a post (newest first, last 30 kept)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: "{ revisions: BlogRevision[] }" } }
+
+  /api/admin/blog/{id}/revisions/{rid}:
+    get:
+      tags: [Admin]
+      summary: One version's snapshot (the editor restores it; nothing changes until saved)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: rid, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: "{ snapshot }" }, "404": { description: Not this post's version } }
+
+  /api/admin/media:
+    get:
+      tags: [Admin]
+      summary: Recently uploaded images (blog roles)
+      responses: { "200": { description: "{ media: MediaImage[] }" } }
+    post:
+      tags: [Admin]
+      summary: Upload one image (raw bytes, Content-Type image/*, optional X-Alt-Text) → WebP 640/1200/1920 + 1200×630 share crop in Vercel Blob
+      responses: { "201": { description: "{ media: MediaImage }" }, "413": { description: errors.imageTooLarge }, "415": { description: errors.imageType }, "503": { description: errors.storageUnavailable } }
+
   /blog/{slug}:
     get:
       tags: [Public]

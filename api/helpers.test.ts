@@ -213,12 +213,12 @@ describe("forms", () => {
     expect(v.ok && v.value.topics).toEqual(["Ahorro"]);
     expect(validateCorporate({ ...good, employees_range: "9000" })).toEqual({ ok: false, error: "validation.employees" });
   });
-  it("blog posts", () => {
-    const v = validateBlogPost({ title: "Ahorro básico", excerpt: "Resumen", body_md: "# Hola", category: "ahorro", status: "published" });
+  it("blog posts (basic validation; the full pipeline is in api/blog.test.ts)", () => {
+    const body = `<p>${"palabra ".repeat(40)}</p>`;
+    const v = validateBlogPost({ title: "Ahorro básico", excerpt: "Resumen", body_html: body, category: "ahorro", status: "published" });
     expect(v.ok && v.value.slug).toBe("ahorro-basico");
-    expect(v.ok && v.value.published_at).toBeTruthy();
-    expect(validateBlogPost({ title: "X", excerpt: "Y", body_md: "Z", category: "cripto" })).toEqual({ ok: false, error: "validation.category" });
-    expect(validateBlogPost({ title: "X", excerpt: "Y", body_md: "Z", category: "ahorro", cover_url: "javascript:alert(1)" })).toEqual({ ok: false, error: "validation.url" });
+    expect(validateBlogPost({ title: "X", excerpt: "Y", body_html: body, category: "cripto" })).toEqual({ ok: false, error: "validation.category" });
+    expect(validateBlogPost({ title: "X", excerpt: "Y", body_html: body, category: "ahorro", cover_url: "javascript:alert(1)" })).toEqual({ ok: false, error: "validation.url" });
   });
   it("testimonials can't go live without permission", () => {
     expect(validateTestimonial({ first_name: "Ana", quote: "Me cambió la vida financiera", published: true })).toEqual({ ok: false, error: "validation.testimonialPermission" });

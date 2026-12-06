@@ -5,7 +5,7 @@ import { Route } from "react-router-dom";
 import type { AdminMember } from "@shared/api";
 import { ADMIN_AREA_ROLES, adminHome, canAccess } from "@shared/adminAccess";
 import { renderApp } from "@/test/render";
-import { adminSignedIn, mockApi } from "@/test/mockApi";
+import { adminSignedIn, mockApi, gridPage } from "@/test/mockApi";
 import Equipo from "./Equipo";
 import AdminArea from "./AdminArea";
 import AdminShell from "./AdminShell";
@@ -82,7 +82,7 @@ describe("AdminArea guard", () => {
 
 describe("Equipo", () => {
   it("lists the team, marks you, shows last login / never / inactive", async () => {
-    mockApi({ "GET /admin/team": () => ({ data: { admins: [member(), member({ id: 2, email: "lu@example.com", first_name: null, last_name: null, role: "content", last_login_at: null }), member({ id: 3, email: "ex@example.com", first_name: "Ex", last_name: null, role: "admin", active: false })] } }) });
+    mockApi({ "GET /admin/team": () => ({ data: gridPage([member(), member({ id: 2, email: "lu@example.com", first_name: null, last_name: null, role: "content", last_login_at: null }), member({ id: 3, email: "ex@example.com", first_name: "Ex", last_name: null, role: "admin", active: false })], "admins") }) });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
     const items = await rows();
     expect(items).toHaveLength(3);
@@ -94,9 +94,10 @@ describe("Equipo", () => {
   });
 
   it("invites with validation and the chosen role", async () => {
+    const team = [member()];
     const { calls } = mockApi({
-      "GET /admin/team": () => ({ data: { admins: [member()] } }),
-      "POST /admin/team": (b) => ({ status: 201, data: { admin: member({ id: 9, email: b.email, first_name: b.first_name ?? null, role: b.role, last_login_at: null }) } }),
+      "GET /admin/team": () => ({ data: gridPage([...team], "admins") }),
+      "POST /admin/team": (b) => (team.push(member({ id: 9, email: b.email, first_name: b.first_name ?? null, role: b.role, last_login_at: null })), { status: 201, data: { admin: team.at(-1) } }),
     });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
     await rows();
@@ -110,13 +111,13 @@ describe("Equipo", () => {
     await userEvent.type(screen.getByLabelText(/Nombre/), "Lu");
     await userEvent.click(screen.getByText("Contenido", { selector: "span" }));
     await userEvent.click(screen.getByRole("button", { name: /Dar acceso/ }));
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2)); // re-fetched from the server
     expect(calls.find((c) => c.method === "POST")!.body).toEqual({ email: "lu@example.com", first_name: "Lu", role: "content" });
   });
 
   it("shows API errors (duplicate email, last owner)", async () => {
     mockApi({
-      "GET /admin/team": () => ({ data: { admins: [member()] } }),
+      "GET /admin/team": () => ({ data: gridPage([member()], "admins") }),
       "PATCH /admin/team/:id": () => ({ status: 409, data: { error: "errors.lastOwner" } }),
     });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
@@ -125,17 +126,18 @@ describe("Equipo", () => {
     expect(await screen.findByText("Debe quedar al menos una persona dueña activa.")).toBeInTheDocument();
   });
 
-  it("changes a role and toggles access", async () => {
+  it("changes a role and toggles access (list re-fetched from the server after each change)", async () => {
+    let ops = member({ id: 2, email: "ops@example.com", role: "admin" });
     const { calls } = mockApi({
-      "GET /admin/team": () => ({ data: { admins: [member(), member({ id: 2, email: "ops@example.com", role: "admin" })] } }),
-      "PATCH /admin/team/:id": (b) => ({ data: { admin: member({ id: 2, email: "ops@example.com", role: b.role ?? "admin", active: b.active ?? true }) } }),
+      "GET /admin/team": () => ({ data: gridPage([member(), ops], "admins") }),
+      "PATCH /admin/team/:id": (b) => ((ops = { ...ops, ...b }), { data: { admin: ops } }),
     });
     renderApp(<Equipo />, { state: adminSignedIn() as any });
     const items = await rows();
     await userEvent.selectOptions(within(items[1]).getByLabelText("Rol"), "content");
-    await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "PATCH", url: "/admin/team/2", body: { role: "content" } }));
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")).toMatchObject({ url: "/admin/team/2", body: { role: "content" } }));
     await userEvent.click(within(screen.getAllByRole("listitem")[1]).getByRole("button", { name: /Quitar acceso/ }));
-    await waitFor(() => expect(calls.at(-1)!.body).toEqual({ active: false }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "PATCH").at(-1)!.body).toEqual({ active: false }));
     expect(await within(screen.getAllByRole("listitem")[1]).findByText("Sin acceso")).toBeInTheDocument();
   });
 });

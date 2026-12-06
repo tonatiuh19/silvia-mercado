@@ -31,7 +31,7 @@ export { SEO_PAGES, headHtml, seoFor, SITE_URL } from "./seo/pages";
 
 export function render(url: string, data: SeoData): string {
   const store = makeStore({
-    site: { data: { products: data.products, testimonials: data.testimonials ?? [], settings: { whatsapp_number: "", contact_email: "", social_instagram: "", social_facebook: "", social_linkedin: "", social_youtube: "", social_tiktok: "", ...(data.settings ?? {}) } }, loading: false, error: null, posts: [], postsLoading: false, postsCategory: "", post: null, postLoading: false, postError: null },
+    site: { data: { products: data.products, testimonials: data.testimonials ?? [], settings: { whatsapp_number: "", contact_email: "", social_instagram: "", social_facebook: "", social_linkedin: "", social_youtube: "", social_tiktok: "", ...(data.settings ?? {}) } }, loading: false, error: null, posts: [], postsTotal: 0, postsTags: [], postsLoading: false, postsQuery: null, post: null, related: [], seo: null, redirect: null, postLoading: false, postError: null },
   } as any);
   return renderToString(
     <StaticRenderProvider>

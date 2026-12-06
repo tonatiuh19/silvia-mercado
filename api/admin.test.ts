@@ -37,7 +37,7 @@ describe("admin: settings", () => {
 
 describe("admin: blog", () => {
   it("creates, enforces unique slugs, keeps publish date, deletes", async () => {
-    const body = { title: "Cómo ahorrar", excerpt: "Tips", body_md: "## Paso 1", category: "ahorro", status: "published" };
+    const body = { title: "Cómo ahorrar", excerpt: "Tips", body_html: `<h2>Paso 1</h2><p>${"ahorra un poco cada semana ".repeat(8)}</p>`, category: "ahorro", status: "published" };
     const a = await json(admin, "post", "/api/admin/blog", body);
     expect(a.status).toBe(201);
     expect(a.body.post.slug).toBe("como-ahorrar");

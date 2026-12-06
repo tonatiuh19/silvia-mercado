@@ -6,31 +6,31 @@ import { MemoryRouter } from "react-router-dom";
 import { render } from "@testing-library/react";
 import { makeStore } from "@/store";
 import { AppRoutes } from "./App";
-import { SITE, SETTINGS, adminSignedIn, booking, mockApi, order, signedIn } from "@/test/mockApi";
+import { SITE, SETTINGS, adminSignedIn, booking, gridPage, mockApi, order, signedIn } from "@/test/mockApi";
 
 /** Every route renders (lazy chunks included) with a realistic API behind it. */
 function boot(url: string, state: any = {}) {
   mockApi({
     "GET /public/site": () => ({ data: SITE }),
     "GET /auth/me": (_b, c) => (c.params?.actor === "admin" ? (state.auth?.admin?.user ? { data: { user: state.auth.admin.user } } : { status: 401 }) : state.auth?.customer?.user ? { data: { user: state.auth.customer.user } } : { status: 401 }),
-    "GET /public/blog": () => ({ data: { posts: [] } }),
+    "GET /public/blog": () => ({ data: gridPage([], "posts") }),
     "GET /public/blog/:slug": () => ({ status: 404, data: { error: "errors.notFound" } }),
     "GET /availability": () => ({ data: { timezone: "America/Mexico_City", duration_min: 60, days: [] } }),
     "GET /bookings/manage/:t": () => ({ status: 404, data: { error: "errors.bookingNotFound" } }),
-    "GET /me/orders": () => ({ data: { orders: [order()] } }),
-    "GET /me/bookings": () => ({ data: { bookings: [{ ...booking(), manage_url: "/reserva/abc" }] } }),
+    "GET /me/orders": () => ({ data: gridPage([order()], "orders") }),
+    "GET /me/bookings": () => ({ data: gridPage([{ ...booking(), manage_url: "/reserva/abc" }], "bookings") }),
     "GET /admin/stats": () => ({ data: { stats: { revenue_month_cents: 59700, orders_paid_month: 2, orders_to_ship: 1, invoices_pending: 1, upcoming_bookings: 3, leads_confirmed: 10, leads_month: 4, messages_new: 2 } } }),
-    "GET /admin/orders": () => ({ data: { orders: [order()] } }),
+    "GET /admin/orders": () => ({ data: gridPage([order()], "orders") }),
     "GET /admin/orders/:id": () => ({ data: { order: order() } }),
-    "GET /admin/bookings": () => ({ data: { bookings: [booking()] } }),
+    "GET /admin/bookings": () => ({ data: gridPage([booking()], "bookings") }),
     "GET /admin/availability": () => ({ data: { rules: [{ id: 1, weekday: 1, start_time: "10:00", end_time: "18:00" }], blocks: [] } }),
-    "GET /admin/leads": () => ({ data: { leads: [] } }),
-    "GET /admin/messages": () => ({ data: { contact: [], corporate: [] } }),
-    "GET /admin/blog": () => ({ data: { posts: [] } }),
-    "GET /admin/testimonials": () => ({ data: { testimonials: [] } }),
+    "GET /admin/leads": () => ({ data: gridPage([], "leads") }),
+    "GET /admin/messages": () => ({ data: gridPage([], "contact") }),
+    "GET /admin/blog": () => ({ data: gridPage([], "posts") }),
+    "GET /admin/testimonials": () => ({ data: gridPage([], "testimonials") }),
     "GET /admin/products": () => ({ data: { products: SITE.products } }),
     "GET /admin/settings": () => ({ data: { settings: SETTINGS } }),
-    "GET /admin/coupons": () => ({ data: { coupons: [] } }),
+    "GET /admin/coupons": () => ({ data: gridPage([], "coupons") }),
     "GET /checkout/confirm": () => ({ status: 404, data: { error: "errors.notFound" } }),
   });
   const store = makeStore(state);

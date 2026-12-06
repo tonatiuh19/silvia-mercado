@@ -1,6 +1,6 @@
 -- Silvia Mercado · database schema (source of truth while coding).
 -- Never edit for schema changes: add database/migrations/YYYYMMDD_HHMMSS_description.sql, apply it (npm run db:migrate), then run npm run db:schema.
--- Money in centavos MXN · times in UTC · generated 2026-12-04 from TiDB (SHOW CREATE TABLE).
+-- Money in centavos MXN · times in UTC · generated 2026-12-06 from TiDB (SHOW CREATE TABLE).
 
 CREATE TABLE `admin_otp_codes` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
@@ -72,6 +72,28 @@ CREATE TABLE `availability_rules` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 ;
 
+CREATE TABLE `blog_post_revisions` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `post_id` bigint unsigned NOT NULL,
+  `snapshot` json NOT NULL,
+  `admin_id` bigint unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) CLUSTERED ,
+  KEY `idx_bpr_post` (`post_id`,`id`),
+  CONSTRAINT `fk_bpr_post` FOREIGN KEY (`post_id`) REFERENCES `blog_posts` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+CREATE TABLE `blog_post_tags` (
+  `post_id` bigint unsigned NOT NULL,
+  `tag_id` bigint unsigned NOT NULL,
+  PRIMARY KEY (`post_id`,`tag_id`) CLUSTERED ,
+  KEY `idx_bpt_tag` (`tag_id`),
+  CONSTRAINT `fk_bpt_post` FOREIGN KEY (`post_id`) REFERENCES `blog_posts` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_bpt_tag` FOREIGN KEY (`tag_id`) REFERENCES `blog_tags` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
 CREATE TABLE `blog_posts` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `slug` varchar(160) COLLATE utf8mb4_unicode_ci NOT NULL,
@@ -81,13 +103,42 @@ CREATE TABLE `blog_posts` (
   `category` enum('ahorro','inversion','deudas','retiro','habitos') COLLATE utf8mb4_unicode_ci NOT NULL,
   `cover_url` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `cta` enum('libro','consulta','capitulo') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'libro',
-  `status` enum('draft','published') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'draft',
+  `status` enum('draft','scheduled','published') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'draft',
   `published_at` datetime DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `body_html` mediumtext COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `cover_alt` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `cover_media_id` bigint unsigned DEFAULT NULL,
+  `seo_title` varchar(70) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `seo_description` varchar(170) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `focus_keyword` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `word_count` int unsigned NOT NULL DEFAULT '0',
+  `reading_minutes` smallint unsigned NOT NULL DEFAULT '1',
+  `scheduled_at` datetime DEFAULT NULL,
   PRIMARY KEY (`id`) CLUSTERED ,
   UNIQUE KEY `uq_blog_slug` (`slug`),
-  KEY `idx_blog_published` (`status`,`published_at`)
+  KEY `idx_blog_published` (`status`,`published_at`),
+  KEY `idx_blog_scheduled` (`status`,`scheduled_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+CREATE TABLE `blog_slug_redirects` (
+  `old_slug` varchar(160) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `post_id` bigint unsigned NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY `idx_bsr_post` (`post_id`),
+  PRIMARY KEY (`old_slug`) CLUSTERED ,
+  CONSTRAINT `fk_bsr_post` FOREIGN KEY (`post_id`) REFERENCES `blog_posts` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+CREATE TABLE `blog_tags` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `slug` varchar(60) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `name` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL,
+  PRIMARY KEY (`id`) CLUSTERED ,
+  UNIQUE KEY `uq_blog_tag_slug` (`slug`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 ;
 
@@ -246,6 +297,24 @@ CREATE TABLE `leads` (
   UNIQUE KEY `uq_leads_unsub` (`unsubscribe_token`),
   KEY `idx_leads_confirm` (`confirm_token_hash`),
   KEY `idx_leads_nurture` (`status`,`nurture_step`,`nurture_last_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+;
+
+CREATE TABLE `media` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `sha` char(40) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `base_url` varchar(500) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `variants` json NOT NULL,
+  `og_url` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `width` int unsigned NOT NULL,
+  `height` int unsigned NOT NULL,
+  `bytes` int unsigned NOT NULL,
+  `alt` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_by` bigint unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) CLUSTERED ,
+  UNIQUE KEY `uq_media_sha` (`sha`),
+  KEY `idx_media_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 ;
 

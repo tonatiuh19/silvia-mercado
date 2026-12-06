@@ -3,10 +3,13 @@ import { useTranslation } from "react-i18next";
 import { useAppSelector } from "@/store/hooks";
 import { Eyebrow, Reveal } from "./primitives";
 
+const NONE: never[] = [];
+
 /** Real testimonials only (published + permission confirmed in the admin). Renders nothing when there are none. */
 export function Testimonials() {
   const { t } = useTranslation();
-  const items = useAppSelector((s) => s.site.data?.testimonials ?? []);
+  // Select the stored array itself (a `?? []` inside the selector makes a new array every render).
+  const items = useAppSelector((s) => s.site.data?.testimonials) ?? NONE;
   if (!items.length) return null;
   return (
     <section className="px-4 py-20 sm:px-6">

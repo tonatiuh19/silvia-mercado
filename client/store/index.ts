@@ -6,8 +6,9 @@ import forms from "./slices/formsSlice";
 import manage from "./slices/manageSlice";
 import account from "./slices/accountSlice";
 import admin from "./slices/adminSlice";
+import grid from "./slices/gridSlice";
 
-export const rootReducer = combineReducers({ site, auth, checkout, forms, manage, account, admin });
+export const rootReducer = combineReducers({ site, auth, checkout, forms, manage, account, admin, grid });
 
 export function makeStore(preloadedState?: Partial<ReturnType<typeof rootReducer>>) {
   return configureStore({ reducer: rootReducer, preloadedState: preloadedState as any });

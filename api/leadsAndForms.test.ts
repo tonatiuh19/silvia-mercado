@@ -1,7 +1,7 @@
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __testGetEmailDryRuns, runNurture } from "./index";
-import { json, lastEmailTo, setupTestApp } from "./testHelpers";
+import { json, lastEmailTo, setupTestApp, blogWrite } from "./testHelpers";
 
 let ctx: ReturnType<typeof setupTestApp>;
 beforeEach(async () => {
@@ -101,11 +101,11 @@ describe("public content", () => {
   });
 
   it("blog: drafts are hidden, sitemap lists published posts", async () => {
-    await ctx.repo.createBlogPost({ slug: "ahorro-101", title: "Ahorro 101", excerpt: "x", body_md: "y", category: "ahorro", cover_url: null, cta: "libro", status: "published", published_at: new Date().toISOString() });
-    await ctx.repo.createBlogPost({ slug: "borrador", title: "Borrador", excerpt: "x", body_md: "y", category: "ahorro", cover_url: null, cta: "libro", status: "draft", published_at: null });
+    await ctx.repo.createBlogPost(blogWrite({ published_at: new Date().toISOString(), body_html: "<p>y</p>" }));
+    await ctx.repo.createBlogPost(blogWrite({ slug: "borrador", title: "Borrador", status: "draft", published_at: null }));
     expect((await request(ctx.app).get("/api/public/blog")).body.posts.map((p: any) => p.slug)).toEqual(["ahorro-101"]);
     expect((await request(ctx.app).get("/api/public/blog/borrador")).status).toBe(404);
-    expect((await request(ctx.app).get("/api/public/blog/ahorro-101")).body.post.body_md).toBe("y");
+    expect((await request(ctx.app).get("/api/public/blog/ahorro-101")).body.post.body_html).toBe("<p>y</p>");
     const sm = await request(ctx.app).get("/sitemap.xml");
     expect(sm.text).toContain("/blog/ahorro-101");
     expect(sm.text).not.toContain("borrador");

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import vercel from "../../vercel.json";
 import es from "@/locales/es/translation.json";
 import { renderMarkdown } from "@/lib/markdown";
-import { blogPostMeta } from "@/components/PageMeta";
 import { render as ssr } from "@/entry-server";
 import { SITE as SITE_FIXTURE } from "@/test/mockApi";
-import { BLOG_CATEGORY_LABELS, SEO_SITEMAP, pageFileFor, blogPostJsonLd, renderMarkdownServer, seoHeadHtml } from "../../api/index";
+import type { BlogPost as BlogPostDto } from "@shared/api";
+import { BLOG_CATEGORY_LABELS, SEO_SITEMAP, pageFileFor, blogPostJsonLd, blogPostSeo, renderMarkdownServer, seoHeadHtml } from "../../api/index";
 import { PRIVATE_PREFIXES, SEO_PAGES, SITE_URL, headHtml, headTagsFor, jsonLdFor, safeJson, seoFor, type SeoData } from "./pages";
 
 const data: SeoData = { products: SITE_FIXTURE.products, settings: { ...SITE_FIXTURE.settings, social_instagram: "https://instagram.com/silvia", whatsapp_number: "5215512345678" }, testimonials: [] };
@@ -155,10 +155,15 @@ describe("prerendered HTML (what crawlers and link previews read)", () => {
 });
 
 describe("server-rendered blog (API) matches the client", () => {
-  const post = { id: 1, slug: "ahorro-101", title: 'Ahorra "ya" & <bien>', excerpt: "Empieza hoy", body_md: "## Paso 1\n\n**Ahorra** [aquí](https://example.com).", category: "ahorro" as const, cover_url: null, cta: "libro" as const, status: "published" as const, published_at: "2030-01-01T12:00:00.000Z", updated_at: "2030-01-02T00:00:00.000Z" };
+  const post: BlogPostDto = { id: 1, slug: "ahorro-101", title: 'Ahorra "ya" & <bien>', excerpt: "Empieza hoy", body_md: "", body_html: "<p>x</p>", category: "ahorro", cover_url: null, cover_alt: null, cover: null, cta: "libro", status: "published", published_at: "2030-01-01T12:00:00.000Z", scheduled_at: null, updated_at: "2030-01-02T00:00:00.000Z", seo_title: null, seo_description: null, focus_keyword: null, tags: [{ slug: "ahorro", name: "Ahorro" }], word_count: 900, reading_minutes: 5, toc: [] };
 
-  it("same Article / breadcrumb JSON-LD as the client's blogPostMeta", () => {
-    expect(blogPostJsonLd(post)).toEqual(blogPostMeta(post, BLOG_CATEGORY_LABELS.ahorro).jsonLd);
+  it("article SEO has ONE source (the API sends it to the app): BlogPosting + 4-level breadcrumb, SEO overrides win", () => {
+    const g = (blogPostJsonLd(post) as any)["@graph"];
+    expect(g[0]).toMatchObject({ "@type": "BlogPosting", wordCount: 900, timeRequired: "PT5M", keywords: "Ahorro", articleSection: BLOG_CATEGORY_LABELS.ahorro });
+    expect(g[1].itemListElement.map((i: any) => i.name)).toEqual(["Inicio", "Blog", "Ahorro", post.title]);
+    const seo = blogPostSeo({ ...post, seo_title: "Cómo ahorrar", seo_description: "Guía práctica" });
+    expect(seo).toMatchObject({ title: "Cómo ahorrar · Silvia Mercado", description: "Guía práctica" });
+    expect(blogPostSeo(post).description).toBe("Empieza hoy");
   });
   it("same canonical / OG / Twitter values", () => {
     const html = seoHeadHtml({ title: `${post.title} · Silvia Mercado`, description: post.excerpt, path: `/blog/${post.slug}`, ogType: "article", published: post.published_at, modified: post.updated_at, jsonLd: blogPostJsonLd(post) });

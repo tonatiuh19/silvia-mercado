@@ -4,7 +4,8 @@
  * so route tests run in milliseconds with no network. `*.integration.test.ts` prove the SQL side.
  */
 import type { AdminStats, AvailabilityBlock, AvailabilityRule, BlogPost, ContactMessage, CorporateLead, Coupon, OrderItem, Product, Testimonial } from "../shared/api";
-import type { AdminRow, BookingRow, DownloadTokenRow, LeadRow, OrderRow, OtpRow, Range, Repo, UserRow } from "./index";
+import { gridInMemory, type GridEntity } from "./index";
+import type { AdminRow, BlogPostRow, BlogRevisionRow, MediaRow, BookingRow, DownloadTokenRow, LeadRow, OrderRow, OtpRow, Range, Repo, UserRow } from "./index";
 
 const SEED_PRODUCTS: Array<Omit<Product, "id">> = [
   { sku: "book-digital", kind: "book", name: "Edición Digital", description: "Descarga inmediata", price_cents: 2900, compare_at_cents: null, billing: "one_time", duration_min: null, is_physical: false, includes_digital: true, includes_session_sku: null, features: ["PDF, EPUB y MOBI"], popular: false, active: true, sort_order: 1 },
@@ -39,7 +40,10 @@ function emptyState() {
     contact: [] as ContactMessage[],
     corporate: [] as CorporateLead[],
     testimonials: [] as Testimonial[],
-    posts: [] as BlogPost[],
+    posts: [] as BlogPostRow[],
+    blogRevisions: [] as BlogRevisionRow[],
+    slugRedirects: new Map<string, number>(),
+    media: [] as MediaRow[],
     emails: [] as Array<{ to_email: string; template: string; status: string }>,
     coupons: [] as Coupon[],
     redemptions: [] as Array<{ coupon_id: number; order_id: number; user_id: number; discount_cents: number }>,
@@ -119,6 +123,20 @@ export function createMemoryRepo(): Repo & { state: MemoryState } {
     async purgeExpiredAuth(now) {
       s.sessions = s.sessions.filter((x) => t(x.expires_at) >= t(now));
       s.adminSessions = s.adminSessions.filter((x) => t(x.expires_at) >= t(now));
+    },
+    async grid(entity, query) {
+      const source: Record<GridEntity, () => any[]> = {
+        orders: () => s.orders,
+        bookings: () => s.bookings.map(joinBooking),
+        leads: () => s.leads,
+        contact: () => s.contact,
+        corporate: () => s.corporate,
+        posts: () => s.posts.map(({ body_md: _b, body_html: _h, ...p }) => p),
+        testimonials: () => s.testimonials,
+        coupons: () => s.coupons,
+        admins: () => s.admins,
+      };
+      return clone(gridInMemory(entity, source[entity](), query));
     },
     async getAdminByEmail(email) {
       const a = s.admins.find((x) => x.email === email);
@@ -436,13 +454,13 @@ export function createMemoryRepo(): Repo & { state: MemoryState } {
       return s.testimonials.length < before;
     },
     async listBlogPosts(o) {
-      return clone(
-        s.posts
-          .filter((p) => (!o.publishedOnly || p.status === "published") && (!o.category || p.category === o.category))
-          .sort((a, b) => t(b.published_at || b.updated_at) - t(a.published_at || a.updated_at))
-          .slice(0, o.limit ?? 100)
-          .map(({ body_md: _b, ...rest }) => rest),
-      );
+      const visible = (p: BlogPostRow) => p.status === "published" || (p.status === "scheduled" && Boolean(p.scheduled_at) && t(p.scheduled_at!) <= t(o.visibleAt));
+      const q = (o.q ?? "").trim().toLowerCase();
+      const rows = s.posts
+        .filter((p) => visible(p) && (!o.category || p.category === o.category) && (!o.tag || p.tags.some((x) => x.slug === o.tag)))
+        .filter((p) => !q || p.title.toLowerCase().includes(q) || p.excerpt.toLowerCase().includes(q) || p.tags.some((x) => x.name.toLowerCase().includes(q)))
+        .sort((a, b) => t(b.published_at || b.scheduled_at || b.updated_at) - t(a.published_at || a.scheduled_at || a.updated_at) || b.id - a.id);
+      return clone({ rows: rows.slice(o.offset ?? 0, (o.offset ?? 0) + o.limit).map(({ body_md: _b, body_html: _h, ...rest }) => rest), total: rows.length });
     },
     async getBlogPostBySlug(slug) {
       const p = s.posts.find((x) => x.slug === slug);
@@ -453,20 +471,86 @@ export function createMemoryRepo(): Repo & { state: MemoryState } {
       return p ? clone(p) : null;
     },
     async createBlogPost(p) {
-      const row: BlogPost = { id: id(), ...p, updated_at: nowIso() };
+      // Defaults for every v2 field, so fixtures shaped like old (markdown) posts behave like real old posts.
+      const defaults = { body_md: "", body_html: null, cover_alt: null, cover_media_id: null, scheduled_at: null, seo_title: null, seo_description: null, focus_keyword: null, word_count: 0, reading_minutes: 1, tags: [] };
+      const row = { ...defaults, ...clone(p), id: id(), updated_at: nowIso() } as BlogPostRow;
       s.posts.push(row);
       return row.id;
     },
     async updateBlogPost(pid, p) {
       const row = s.posts.find((x) => x.id === pid);
       if (!row) return false;
-      Object.assign(row, p, { updated_at: nowIso() });
+      Object.assign(row, clone(p), { updated_at: new Date(Math.max(Date.now(), t(row.updated_at) + 1000)).toISOString() });
       return true;
     },
     async deleteBlogPost(pid) {
       const before = s.posts.length;
       s.posts = s.posts.filter((x) => x.id !== pid);
       return s.posts.length < before;
+    },
+    async relatedBlogPosts(post, visibleAt, limit) {
+      const tags = new Set(post.tags.map((x) => x.slug));
+      const { rows } = await repo.listBlogPosts({ visibleAt, limit: 1000 });
+      return rows
+        .filter((p) => p.id !== post.id)
+        .map((p) => ({ p, score: p.tags.filter((x) => tags.has(x.slug)).length * 2 + (p.category === post.category ? 1 : 0) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map((x) => x.p);
+    },
+    async listBlogTags(visibleAt) {
+      const { rows } = await repo.listBlogPosts({ visibleAt, limit: 100000 });
+      const counts = new Map<string, { slug: string; name: string; count: number }>();
+      for (const p of rows) for (const x of p.tags) counts.set(x.slug, { ...x, count: (counts.get(x.slug)?.count ?? 0) + 1 });
+      return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    },
+    async addBlogRevision(postId, snapshot, adminId, keep) {
+      s.blogRevisions.push({ id: id(), post_id: postId, snapshot: clone(snapshot), admin_id: adminId, admin_name: null, created_at: nowIso() });
+      const mine = s.blogRevisions.filter((r) => r.post_id === postId).sort((a, b) => b.id - a.id);
+      const drop = new Set(mine.slice(keep).map((r) => r.id));
+      s.blogRevisions = s.blogRevisions.filter((r) => !drop.has(r.id));
+    },
+    async listBlogRevisions(postId) {
+      return clone(s.blogRevisions.filter((r) => r.post_id === postId).sort((a, b) => b.id - a.id).map((r) => ({ ...r, admin_name: s.admins.find((a) => a.id === r.admin_id)?.first_name ?? null })));
+    },
+    async getBlogRevision(rid) {
+      const r = s.blogRevisions.find((x) => x.id === rid);
+      return r ? clone(r) : null;
+    },
+    async recordSlugChange(oldSlug, newSlug, postId) {
+      if (oldSlug === newSlug) return;
+      s.slugRedirects.delete(newSlug);
+      s.slugRedirects.set(oldSlug, postId);
+    },
+    async getSlugRedirect(slug) {
+      const pid = s.slugRedirects.get(slug);
+      return pid && s.posts.some((p) => p.id === pid) ? pid : null;
+    },
+    async publishDueBlogPosts(now) {
+      let n = 0;
+      for (const p of s.posts)
+        if (p.status === "scheduled" && p.scheduled_at && t(p.scheduled_at) <= t(now)) {
+          p.status = "published";
+          p.published_at = p.scheduled_at;
+          n++;
+        }
+      return n;
+    },
+    async getMediaBySha(sha) {
+      const m = s.media.find((x) => x.sha === sha);
+      return m ? clone(m) : null;
+    },
+    async getMedia(mid) {
+      const m = s.media.find((x) => x.id === mid);
+      return m ? clone(m) : null;
+    },
+    async createMedia(m) {
+      const row: MediaRow = { ...clone(m), id: id(), created_at: nowIso() };
+      s.media.push(row);
+      return clone(row);
+    },
+    async listMedia(limit) {
+      return clone([...s.media].sort((a, b) => b.id - a.id).slice(0, limit));
     },
     async listCoupons() {
       return clone([...s.coupons].sort((a, b) => Number(b.active) - Number(a.active) || b.id - a.id));

@@ -69,6 +69,7 @@ export function AppRoutes() {
         <Route path="/agendar" element={s(<Agendar />)} />
         <Route path="/empresas" element={s(<Empresas />)} />
         <Route path="/blog" element={s(<Blog />)} />
+        <Route path="/blog/tema/:tag" element={s(<Blog />)} />
         <Route path="/blog/:slug" element={s(<BlogPost />)} />
         <Route path="/contacto" element={s(<Contacto />)} />
         <Route path="/capitulo-gratis" element={s(<CapituloGratis />)} />

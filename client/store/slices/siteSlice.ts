@@ -1,5 +1,8 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
-import type { BlogCategory, BlogPost, BlogPostSummary, PublicSiteResponse } from "@shared/api";
+import type { BlogCategory, BlogPost, BlogPostSummary, BlogTag, PublicSiteResponse } from "@shared/api";
+
+export type BlogQuery = { category: BlogCategory | ""; tag: string; q: string; page: number };
+export type PostSeo = { title: string; description: string; image: string | null; image_alt: string; json_ld: object };
 import { api, formatAxiosError } from "@/lib/api";
 
 type State = {
@@ -7,14 +10,20 @@ type State = {
   loading: boolean;
   error: string | null;
   posts: BlogPostSummary[];
+  postsTotal: number;
+  postsTags: Array<BlogTag & { count: number }>;
   postsLoading: boolean;
-  postsCategory: BlogCategory | "";
+  postsQuery: BlogQuery | null;
   post: BlogPost | null;
+  related: BlogPostSummary[];
+  seo: PostSeo | null;
+  /** A renamed post: the slug it lives at now (the page replaces the URL). */
+  redirect: string | null;
   postLoading: boolean;
   postError: string | null;
 };
 
-const initialState: State = { data: null, loading: false, error: null, posts: [], postsLoading: false, postsCategory: "", post: null, postLoading: false, postError: null };
+const initialState: State = { data: null, loading: false, error: null, posts: [], postsTotal: 0, postsTags: [], postsLoading: false, postsQuery: null, post: null, related: [], seo: null, redirect: null, postLoading: false, postError: null };
 
 export const fetchSite = createAsyncThunk("site/fetch", async (_: void, { rejectWithValue }) => {
   try {
@@ -24,9 +33,15 @@ export const fetchSite = createAsyncThunk("site/fetch", async (_: void, { reject
   }
 }, { condition: (_, { getState }) => !(getState() as { site: State }).site.loading });
 
-export const fetchPosts = createAsyncThunk("site/posts", async (category: BlogCategory | "", { rejectWithValue }) => {
+export const BLOG_PAGE_SIZE = 12;
+export const fetchPosts = createAsyncThunk("site/posts", async (q: BlogQuery, { rejectWithValue }) => {
   try {
-    return (await api.get<{ posts: BlogPostSummary[] }>("/public/blog", { params: category ? { category } : {} })).data.posts;
+    const params: Record<string, string> = {};
+    if (q.category) params.category = q.category;
+    if (q.tag) params.tag = q.tag;
+    if (q.q.trim()) params.q = q.q.trim();
+    if (q.page > 1) params.page = String(q.page);
+    return (await api.get<{ posts: BlogPostSummary[]; total: number; tags: Array<BlogTag & { count: number }> }>("/public/blog", { params })).data;
   } catch (e) {
     return rejectWithValue(formatAxiosError(e));
   }
@@ -34,7 +49,7 @@ export const fetchPosts = createAsyncThunk("site/posts", async (category: BlogCa
 
 export const fetchPost = createAsyncThunk("site/post", async (slug: string, { rejectWithValue }) => {
   try {
-    return (await api.get<{ post: BlogPost }>(`/public/blog/${encodeURIComponent(slug)}`)).data.post;
+    return (await api.get<{ post?: BlogPost; related?: BlogPostSummary[]; seo?: PostSeo; redirect?: string }>(`/public/blog/${encodeURIComponent(slug)}`)).data;
   } catch (e) {
     return rejectWithValue(formatAxiosError(e, "errors.notFound"));
   }
@@ -59,11 +74,13 @@ const siteSlice = createSlice({
       })
       .addCase(fetchPosts.pending, (s, a) => {
         s.postsLoading = true;
-        s.postsCategory = a.meta.arg;
+        s.postsQuery = a.meta.arg;
       })
       .addCase(fetchPosts.fulfilled, (s, a) => {
         s.postsLoading = false;
-        s.posts = a.payload;
+        s.posts = a.payload.posts;
+        s.postsTotal = a.payload.total;
+        s.postsTags = a.payload.tags ?? [];
       })
       .addCase(fetchPosts.rejected, (s) => {
         s.postsLoading = false;
@@ -72,10 +89,16 @@ const siteSlice = createSlice({
         s.postLoading = true;
         s.postError = null;
         s.post = null;
+        s.related = [];
+        s.seo = null;
+        s.redirect = null;
       })
       .addCase(fetchPost.fulfilled, (s, a) => {
         s.postLoading = false;
-        s.post = a.payload;
+        s.post = a.payload.post ?? null;
+        s.related = a.payload.related ?? [];
+        s.seo = a.payload.seo ?? null;
+        s.redirect = a.payload.redirect ?? null;
       })
       .addCase(fetchPost.rejected, (s, a) => {
         s.postLoading = false;

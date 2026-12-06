@@ -3,7 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Coupon } from "@shared/api";
 import { renderApp } from "@/test/render";
-import { SITE, mockApi } from "@/test/mockApi";
+import { SITE, gridPage, mockApi } from "@/test/mockApi";
 import Cupones, { draftToInput } from "./Cupones";
 
 afterEach(() => vi.restoreAllMocks());
@@ -20,14 +20,15 @@ describe("draftToInput", () => {
 describe("Admin: Cupones", () => {
   it("lists with uses and status; creates a product-scoped coupon; API errors shown", async () => {
     let fail = true;
+    const list = [coupon(), coupon({ id: 2, code: "VIEJO", expires_at: "2020-01-01T00:00:00Z", uses_count: 0, max_uses: null })];
     const { calls } = mockApi({
-      "GET /admin/coupons": () => ({ data: { coupons: [coupon(), coupon({ id: 2, code: "VIEJO", expires_at: "2020-01-01T00:00:00Z", uses_count: 0, max_uses: null })] } }),
+      "GET /admin/coupons": () => ({ data: gridPage(list, "coupons") }),
       "GET /admin/products": () => ({ data: { products: SITE.products } }),
-      "POST /admin/coupons": (b) => (fail ? ((fail = false), { status: 409, data: { error: "errors.couponCodeTaken" } }) : { status: 201, data: { coupon: coupon({ id: 3, ...b, uses_count: 0 }) } }),
+      "POST /admin/coupons": (b) => (fail ? ((fail = false), { status: 409, data: { error: "errors.couponCodeTaken" } }) : (list.unshift(coupon({ id: 3, ...b, uses_count: 0 })), { status: 201, data: { coupon: list[0] } })),
     });
     renderApp(<Cupones />);
     expect(await screen.findByText("3 de 10 usos · Sin vencimiento")).toBeInTheDocument();
-    expect(screen.getByText("Vencido")).toBeInTheDocument();
+    expect(screen.getByText("Vencido", { selector: "span" })).toBeInTheDocument();
     // Used coupons can't be deleted from the UI (only deactivated).
     expect(screen.getAllByRole("button", { name: "Eliminar" })).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: /Nuevo cupón/ }));
@@ -45,16 +46,17 @@ describe("Admin: Cupones", () => {
   });
 
   it("deactivate keeps dates; delete asks first", async () => {
+    let list = [coupon({ uses_count: 0, expires_at: "2031-01-01T05:59:59.000Z" })];
     const { calls } = mockApi({
-      "GET /admin/coupons": () => ({ data: { coupons: [coupon({ uses_count: 0, expires_at: "2031-01-01T05:59:59.000Z" })] } }),
+      "GET /admin/coupons": () => ({ data: gridPage(list, "coupons") }),
       "GET /admin/products": () => ({ data: { products: SITE.products } }),
-      "PUT /admin/coupons/1": (b) => ({ data: { coupon: coupon({ ...b, uses_count: 0 }) } }),
-      "DELETE /admin/coupons/1": () => ({ data: { ok: true } }),
+      "PUT /admin/coupons/1": (b) => ((list = [coupon({ ...b, uses_count: 0 })]), { data: { coupon: list[0] } }),
+      "DELETE /admin/coupons/1": () => ((list = []), { data: { ok: true } }),
     });
     renderApp(<Cupones />);
     await userEvent.click(await screen.findByRole("button", { name: "Desactivar" }));
     await waitFor(() => expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ active: false, expires_at: "2031-01-01T05:59:59.000Z" }));
-    expect(await screen.findByText("Inactivo")).toBeInTheDocument();
+    expect(await screen.findByText("Inactivo", { selector: "span" })).toBeInTheDocument();
     vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     await userEvent.click(screen.getByRole("button", { name: "Eliminar" }));
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
@@ -63,7 +65,7 @@ describe("Admin: Cupones", () => {
   });
 
   it("editing a fixed coupon shows pesos, not centavos", async () => {
-    mockApi({ "GET /admin/coupons": () => ({ data: { coupons: [coupon({ discount_type: "fixed", discount_value: 15050 })] } }), "GET /admin/products": () => ({ data: { products: SITE.products } }) });
+    mockApi({ "GET /admin/coupons": () => ({ data: gridPage([coupon({ discount_type: "fixed", discount_value: 15050 })], "coupons") }), "GET /admin/products": () => ({ data: { products: SITE.products } }) });
     renderApp(<Cupones />);
     await userEvent.click(await screen.findByRole("button", { name: "Editar" }));
     expect(screen.getByLabelText("Monto en pesos")).toHaveValue(150.5);

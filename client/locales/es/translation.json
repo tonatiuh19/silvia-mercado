@@ -70,7 +70,8 @@
     "disclaimer": "La información es educativa y no constituye una recomendación de inversión personalizada. Toda inversión implica riesgos; consulta tu perfil de inversionista antes de decidir.",
     "rights": "© {{year}} Silvia Mercado. Todos los derechos reservados.",
     "newsletterTitle": "Boletín Finanzas Felices",
-    "newsletterText": "Ideas cortas para ahorrar e invertir, directo a tu correo."
+    "newsletterText": "Ideas cortas para ahorrar e invertir, directo a tu correo.",
+    "staff": "Equipo"
   },
   "whatsapp": {
     "label": "Escríbeme por WhatsApp",
@@ -598,7 +599,38 @@
         "text": "Te lo envío a tu correo en un minuto.",
         "button": "Quiero mi capítulo"
       }
-    }
+    },
+    "readingTime_one": "{{count}} min de lectura",
+    "readingTime_other": "{{count}} min de lectura",
+    "search": "Buscar artículos…",
+    "clearSearch": "Borrar búsqueda",
+    "categoriesLabel": "Categorías",
+    "popularTags": "Temas:",
+    "allPosts": "Todos los artículos",
+    "results_one": "{{count}} artículo",
+    "results_other": "{{count}} artículos",
+    "noResults": "No encontramos artículos con esa búsqueda.",
+    "pages": "Páginas",
+    "newer": "Más recientes",
+    "older": "Anteriores",
+    "pageOf": "Página {{page}} de {{pages}}",
+    "tagEyebrow": "Tema",
+    "tagTitle": "{{tag}} · Blog de Silvia Mercado",
+    "tagDescription": "Artículos de Silvia Mercado sobre {{tag}}: ideas prácticas para ahorrar e invertir sin arriesgar tu patrimonio.",
+    "tagSubtitle": "Todo lo que he escrito sobre este tema.",
+    "toc": "En este artículo",
+    "tocCount_one": "{{count}} sección",
+    "tocCount_other": "{{count}} secciones",
+    "progress": "Progreso de lectura",
+    "share": "Compartir",
+    "shareNative": "Compartir",
+    "shareOn": "Compartir en {{network}}",
+    "copyLink": "Copiar enlace",
+    "copied": "¡Copiado!",
+    "authorEyebrow": "Sobre la autora",
+    "authorBio": "Coach financiera certificada (CNSG), autora de Finanzas Felices. Ha acompañado a más de 1,000 personas a ahorrar e invertir sin arriesgar su patrimonio.",
+    "authorMore": "Conoce a Silvia →",
+    "related": "Sigue leyendo"
   },
   "contact": {
     "eyebrow": "Contacto",
@@ -970,7 +1002,7 @@
     },
     "orders": {
       "filter": "Filtrar por estado",
-      "empty": "No hay pedidos con este filtro.",
+      "empty": "Aún no hay pedidos.",
       "number": "Pedido",
       "customer": "Cliente",
       "items": "Producto",
@@ -993,7 +1025,17 @@
       "paidAt": "Pagado",
       "method": "Método",
       "session": "Sesión",
-      "coupon": "Cupón"
+      "coupon": "Cupón",
+      "colNumber": "Pedido",
+      "colDate": "Fecha",
+      "colCustomer": "Cliente",
+      "colItems": "Productos",
+      "search": "Buscar pedido, cliente, correo o cupón…",
+      "statusSold": "Estado: ventas",
+      "statusAll": "Todos (incluye abandonados)",
+      "kind": "Tipo",
+      "kindBook": "Libro",
+      "kindService": "Servicio"
     },
     "bookings": {
       "upcoming": "Próximas",
@@ -1003,7 +1045,15 @@
       "noShow": "No asistió",
       "cancel": "Cancelar y avisar",
       "cancelReason": "Motivo de la cancelación",
-      "goal": "Objetivo"
+      "goal": "Objetivo",
+      "all": "Todas",
+      "search": "Buscar por cliente, correo o servicio…",
+      "sortSoonest": "Más próximas primero",
+      "sortLatest": "Más lejanas primero",
+      "sortCustomer": "Por cliente (A–Z)",
+      "cancelPlaceholder": "Ej. reprogramamos por teléfono",
+      "cancelNote": "La clienta recibe un correo con la cancelación y su calendario se actualiza.",
+      "confirmCancel": "Cancelar la sesión"
     },
     "availability": {
       "weeklyTitle": "Horario semanal",
@@ -1041,13 +1091,24 @@
         "checkout": "Compra",
         "contact": "Contacto"
       },
-      "step": "Correos enviados"
+      "step": "Correos enviados",
+      "colEmail": "Correo",
+      "colName": "Nombre",
+      "colDate": "Alta",
+      "search": "Buscar por correo o nombre…"
     },
     "messages": {
       "contact": "Contacto",
       "corporate": "Empresas",
       "empty": "No hay mensajes.",
-      "reply": "Responder por correo"
+      "reply": "Responder por correo",
+      "searchContact": "Buscar por nombre, correo o mensaje…",
+      "searchCorporate": "Buscar empresa, contacto, correo o ciudad…",
+      "topic": "Tema",
+      "format": "Formato",
+      "size": "Tamaño",
+      "byName": "Por nombre (A–Z)",
+      "byCompany": "Por empresa (A–Z)"
     },
     "blog": {
       "new": "Nuevo artículo",
@@ -1059,7 +1120,7 @@
       "body": "Contenido",
       "bodyHint": "Usa ## para subtítulos, **negritas**, *cursivas*, - listas y [texto](https://enlace).",
       "category": "Categoría",
-      "cover": "Imagen de portada (URL https)",
+      "cover": "Portada",
       "cta": "Llamado a la acción al final",
       "ctas": {
         "libro": "Libro",
@@ -1069,12 +1130,53 @@
       "status": "Estado",
       "statuses": {
         "draft": "Borrador",
-        "published": "Publicado"
+        "published": "Publicado",
+        "scheduled": "Programado"
       },
       "preview": "Vista previa",
       "write": "Escribir",
       "back": "Todos los artículos",
-      "view": "Ver en el sitio"
+      "view": "Ver en el sitio",
+      "colTitle": "Título",
+      "colCategory": "Categoría",
+      "colPublished": "Publicado",
+      "colUpdated": "Editado",
+      "search": "Buscar por título o slug…",
+      "titlePlaceholder": "Título del artículo",
+      "excerptHint": "Aparece en la lista del blog y como descripción si no escribes una de SEO.",
+      "publishing": "Publicación",
+      "scheduledAt": "Fecha y hora de publicación",
+      "scheduledHint": "Hora del centro de México. Se publica sola.",
+      "tags": "Temas",
+      "tagsPlaceholder": "ahorro, presupuesto…",
+      "removeTag": "Quitar {{tag}}",
+      "slugRedirect": "La dirección anterior redirigirá a la nueva automáticamente (no pierdes posicionamiento).",
+      "coverPick": "Sube la portada (se optimiza sola)",
+      "coverAlt": "Descripción de la portada",
+      "coverAltHint": "Obligatoria para publicar.",
+      "removeCover": "Quitar portada",
+      "history": "Historial",
+      "showHistory": "Ver versiones anteriores",
+      "noHistory": "Aún no hay versiones guardadas.",
+      "restore": "Restaurar",
+      "restoreConfirm": "Tienes cambios sin guardar. ¿Reemplazarlos con esta versión?",
+      "autosaving": "Guardando borrador…",
+      "autosaved": "Borrador guardado",
+      "unsaved": "Cambios sin guardar",
+      "unsavedDraft": "Cambios sin guardar (se guardan solos)",
+      "saved": "Guardado",
+      "lastSaved": "Última vez: {{when}}",
+      "conflict": "Este artículo se cambió en otra pestaña o por otra persona. Recarga para ver la versión actual (tus cambios siguen respaldados en este navegador).",
+      "reload": "Recargar",
+      "backupFound": "Encontramos cambios sin guardar de {{when}} en este navegador.",
+      "restoreBackup": "Recuperarlos",
+      "discard": "Descartar",
+      "update": "Actualizar artículo",
+      "publish": "Publicar ahora",
+      "schedule": "Programar",
+      "saveDraft": "Guardar borrador",
+      "shortcut": "Atajo: ⌘/Ctrl + S",
+      "publishedOn": "Publicado el {{date}}"
     },
     "testimonials": {
       "new": "Nuevo testimonio",
@@ -1086,7 +1188,14 @@
       "order": "Orden",
       "permission": "La persona autorizó publicar su testimonio",
       "published": "Publicado en el sitio",
-      "hidden": "Oculto"
+      "hidden": "Oculto",
+      "search": "Buscar por nombre, ciudad o texto…",
+      "visibility": "Visibilidad",
+      "permissionShort": "Permiso",
+      "permissionYes": "Con permiso",
+      "permissionNo": "Sin permiso confirmado",
+      "byOrder": "Por orden en el sitio",
+      "byName": "Por nombre (A–Z)"
     },
     "products": {
       "intro": "Precios en pesos mexicanos. El mínimo que acepta Stripe es $10 MXN.",
@@ -1127,7 +1236,7 @@
       "code": "Código",
       "codeHint": "Se guarda en mayúsculas, sin espacios (ej. LANZAMIENTO20).",
       "description": "Descripción interna (opcional)",
-      "type": "Tipo de descuento",
+      "type": "Tipo",
       "types": {
         "percent": "Porcentaje (%)",
         "fixed": "Monto fijo (MXN)"
@@ -1160,7 +1269,14 @@
       "activate": "Activar",
       "free": "100% = pedido gratis (sin pago)",
       "summaryPercent": "{{value}}% de descuento",
-      "summaryFixed": "{{value}} de descuento"
+      "summaryFixed": "{{value}} de descuento",
+      "search": "Buscar código o descripción…",
+      "stateLive": "Vigentes",
+      "typePercent": "Porcentaje",
+      "typeFixed": "Monto fijo",
+      "byUses": "Más usados",
+      "byExpiry": "Vencen primero",
+      "byCode": "Por código (A–Z)"
     },
     "team": {
       "intro": "Quién puede entrar al panel y qué puede ver. Cada persona entra con su correo y un código de 6 dígitos, sin contraseña.",
@@ -1184,12 +1300,41 @@
         "owner": "Todo, incluido el equipo, los precios y los ajustes.",
         "admin": "Pedidos, citas, mensajes, contactos, cupones, blog y testimonios.",
         "content": "Solo el blog y los testimonios."
-      }
+      },
+      "search": "Buscar por correo o nombre…",
+      "access": "Acceso",
+      "withAccess": "Con acceso",
+      "byRole": "Por rol",
+      "byEmail": "Por correo (A–Z)",
+      "byLogin": "Último acceso",
+      "empty": "Aún no hay nadie en el equipo."
     },
     "noAccess": {
       "title": "Tu rol no tiene acceso a esta sección",
       "text": "Si lo necesitas, pide a la persona dueña del panel que cambie tu rol en Equipo.",
       "cta": "Ir a mi panel"
+    },
+    "grid": {
+      "all": "todos",
+      "sortBy": "Ordenar",
+      "sortDefault": "Orden: predeterminado",
+      "results_one": "{{count}} resultado",
+      "results_other": "{{count}} resultados",
+      "exportAria": "Descargar CSV con estos filtros",
+      "clear": "Quitar filtros",
+      "noMatches": "Nada coincide con tu búsqueda o filtros.",
+      "pages": "Páginas",
+      "range": "{{from}}–{{to}} de {{total}}",
+      "pageSize": "Filas por página",
+      "perPage_one": "{{count}} por página",
+      "perPage_other": "{{count}} por página",
+      "prev": "Página anterior",
+      "next": "Página siguiente",
+      "search": "Buscar…",
+      "from": "Desde",
+      "to": "Hasta",
+      "newest": "Más recientes",
+      "oldest": "Más antiguos"
     }
   },
   "status": {
@@ -1275,7 +1420,10 @@
     "couponDates": "La fecha de inicio debe ser antes del vencimiento.",
     "couponMaxUses": "El límite de usos debe ser un número entero mayor que cero.",
     "role": "Elige un rol.",
-    "invalid": "Valor no válido."
+    "invalid": "Valor no válido.",
+    "coverAlt": "Describe la portada antes de publicar.",
+    "imageAlt": "Todas las imágenes necesitan descripción antes de publicar.",
+    "scheduledAt": "Elige una fecha y hora futura (máximo un año)."
   },
   "errors": {
     "unauthorized": "Tu sesión terminó. Entra de nuevo.",
@@ -1318,7 +1466,13 @@
     "previewNotConfigured": "El acceso anticipado no está configurado.",
     "forbidden": "Tu rol no tiene acceso a esta sección.",
     "lastOwner": "Debe quedar al menos una persona dueña activa.",
-    "adminExists": "Ese correo ya es parte del equipo."
+    "adminExists": "Ese correo ya es parte del equipo.",
+    "blogConflict": "Este artículo cambió en otra pestaña. Recarga para continuar.",
+    "autosaveDraftOnly": "El guardado automático es solo para borradores.",
+    "storageUnavailable": "El almacenamiento de imágenes no está configurado.",
+    "imageTooLarge": "La imagen es demasiado grande (máx. 4 MB después de optimizarla).",
+    "imageType": "Formato de imagen no soportado. Usa JPG, PNG, WebP o HEIC.",
+    "imageUpload": "No se pudo subir la imagen. Intenta de nuevo."
   },
   "payment": {
     "title": "Pago seguro",
@@ -1344,7 +1498,10 @@
     "oxxoButton": "Generar ficha OXXO por {{amount}}",
     "holdCountdown": "Tu horario está apartado {{time}} min más.",
     "holdExpired": "Se terminó el tiempo para apartar tu horario. Elige uno de nuevo, por favor.",
-    "change": "Cambiar algo de mi pedido"
+    "change": "Cambiar algo de mi pedido",
+    "loadFailedTitle": "No pudimos cargar el pago seguro",
+    "loadFailedText": "Puede ser tu conexión o un bloqueador de anuncios. Tu lugar sigue apartado: revisa e intenta de nuevo.",
+    "retry": "Reintentar"
   },
   "comingSoon": {
     "title": "Próximamente",
@@ -1359,5 +1516,73 @@
       "badge": "Vista previa",
       "lock": "Cerrar"
     }
+  },
+  "editor": {
+    "placeholder": "Escribe aquí… o teclea / para insertar",
+    "headingPlaceholder": "Subtítulo",
+    "ariaLabel": "Contenido del artículo",
+    "toolbar": "Formato",
+    "undo": "Deshacer",
+    "redo": "Rehacer",
+    "h2": "Subtítulo",
+    "h3": "Subtítulo pequeño",
+    "bold": "Negritas",
+    "italic": "Cursivas",
+    "underline": "Subrayado",
+    "strike": "Tachado",
+    "link": "Enlace",
+    "bulletList": "Lista",
+    "orderedList": "Lista numerada",
+    "quote": "Cita",
+    "callout": "Recuadro destacado",
+    "image": "Imagen",
+    "youtube": "Video de YouTube",
+    "table": "Tabla",
+    "divider": "Separador",
+    "commands": "Insertar",
+    "uploading": "Subiendo imagen…",
+    "words_one": "{{count}} palabra",
+    "words_other": "{{count}} palabras",
+    "youtubePrompt": "Pega el enlace del video de YouTube",
+    "youtubeInvalid": "Ese enlace no es de un video de YouTube.",
+    "insert": "Insertar",
+    "linkLabel": "Dirección del enlace",
+    "linkApply": "Aplicar",
+    "linkInvalid": "Usa una dirección completa (https://…) o una página del sitio (/libro).",
+    "linkHint": "Déjalo vacío para quitar el enlace. Los enlaces externos abren en otra pestaña.",
+    "imageTitle": "Describe la imagen",
+    "altLabel": "Texto alternativo",
+    "altPlaceholder": "Ej. Silvia explicando un presupuesto en una libreta",
+    "altHint": "Lo leen quienes usan lector de pantalla y Google. Describe lo que se ve, en pocas palabras.",
+    "captionLabel": "Pie de foto",
+    "insertImage": "Insertar imagen"
+  },
+  "seo": {
+    "title": "SEO",
+    "metaTitle": "Título para Google",
+    "metaTitleHint": "Si lo dejas vacío se usa el título del artículo.",
+    "metaDescription": "Descripción para Google",
+    "keyword": "Palabra clave principal",
+    "keywordHint": "La frase que alguien buscaría para encontrar este artículo.",
+    "googlePreview": "Así se verá en Google",
+    "sharePreview": "Así se verá al compartir en WhatsApp / Facebook",
+    "descriptionMissing": "Escribe un resumen o una descripción…",
+    "noImage": "Sin imagen de portada",
+    "checks": "Revisión SEO",
+    "ok": "Listo",
+    "todo": "Pendiente",
+    "checkTitle_one": "Título de 30 a 60 caracteres (tiene {{count}})",
+    "checkTitle_other": "Título de 30 a 60 caracteres (tiene {{count}})",
+    "checkDescription_one": "Descripción de 70 a 160 caracteres (tiene {{count}})",
+    "checkDescription_other": "Descripción de 70 a 160 caracteres (tiene {{count}})",
+    "checkWords_one": "Al menos 300 palabras (tiene {{count}})",
+    "checkWords_other": "Al menos 300 palabras (tiene {{count}})",
+    "checkHeadings": "Al menos 2 subtítulos",
+    "checkInternalLink": "Un enlace a otra página del sitio",
+    "checkCover": "Portada con descripción",
+    "checkAlts": "Todas las imágenes tienen descripción",
+    "checkKwTitle": "La palabra clave está en el título",
+    "checkKwIntro": "La palabra clave aparece en el primer párrafo",
+    "checkKwSlug": "La palabra clave está en la dirección (URL)"
   }
 }

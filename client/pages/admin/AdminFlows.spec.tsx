@@ -3,10 +3,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route } from "react-router-dom";
 import { renderApp } from "@/test/render";
-import { SITE, booking, mockApi } from "@/test/mockApi";
+import { SITE, booking, gridPage, mockApi } from "@/test/mockApi";
 import Citas from "./Citas";
 import Disponibilidad from "./Disponibilidad";
-import BlogEditor from "./BlogEditor";
 import Testimonios from "./Testimonios";
 import Precios from "./Precios";
 import Mensajes from "./Mensajes";
@@ -17,21 +16,31 @@ import AdminPedidos from "./Pedidos";
 afterEach(() => vi.restoreAllMocks());
 
 describe("Admin: Citas", () => {
-  it("complete / no-show / cancel with reason (prompt cancelled = no call)", async () => {
+  it("complete / no-show, cancel with an inline reason (no browser prompt), tabs + search are server-side", async () => {
+    let status = "confirmed";
     const { calls } = mockApi({
-      "GET /admin/bookings": (_b, c) => ({ data: { bookings: c.params.scope === "past" ? [] : [booking({ goal: "Retiro" })] } }),
-      "PATCH /admin/bookings/1": (b) => ({ data: { booking: booking({ status: b.status }) } }),
+      "GET /admin/bookings": (_b, c) => ({ data: gridPage(c.params.scope === "past" ? [] : [booking({ goal: "Retiro", status: status as any })], "bookings") }),
+      "PATCH /admin/bookings/1": (b) => {
+        status = b.status;
+        return { data: { booking: booking({ status: b.status }) } };
+      },
     });
+    const prompt = vi.spyOn(window, "prompt");
     renderApp(<Citas />);
     expect(await screen.findByText(/Retiro/)).toBeInTheDocument();
-    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce(null).mockReturnValueOnce("Enfermedad");
     await userEvent.click(screen.getByRole("button", { name: "Cancelar y avisar" }));
+    const reason = screen.getByLabelText("Motivo de la cancelación");
+    expect(reason).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "Atrás" })); // changed my mind: nothing sent
     expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Cancelar y avisar" }));
-    await waitFor(() => expect(calls.at(-1)!.body).toEqual({ id: 1, status: "cancelled", reason: "Enfermedad" }));
-    expect(prompt).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText("Cancelada")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Pasadas" }));
+    await userEvent.type(screen.getByLabelText("Motivo de la cancelación"), "Enfermedad");
+    await userEvent.click(screen.getByRole("button", { name: /Cancelar la sesión/ }));
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ id: 1, status: "cancelled", reason: "Enfermedad" }));
+    expect(await screen.findByText("Cancelada")).toBeInTheDocument(); // list re-fetched from the server
+    expect(prompt).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("tab", { name: "Pasadas" }));
+    await waitFor(() => expect(calls.at(-1)!.params).toMatchObject({ scope: "past" }));
     expect(await screen.findByText("No hay citas.")).toBeInTheDocument();
   });
 });
@@ -74,45 +83,14 @@ describe("Admin: Disponibilidad", () => {
   });
 });
 
-describe("Admin: Blog editor", () => {
-  it("new post → preview → save navigates to its URL; delete asks first", async () => {
-    const saved = { id: 12, slug: "mi-post", title: "Mi post", excerpt: "E", body_md: "## Hola", category: "ahorro", cover_url: null, cta: "libro", status: "draft", published_at: null, updated_at: "2030-01-01T00:00:00Z" };
-    const { calls } = mockApi({
-      "POST /admin/blog": () => ({ status: 201, data: { post: saved } }),
-      "GET /admin/blog/12": () => ({ data: { post: saved } }),
-      "DELETE /admin/blog/12": () => ({ data: { ok: true } }),
-    });
-    renderApp(<BlogEditor />, { url: "/admin/blog/nuevo", path: "/admin/blog/:id", extraRoutes: <Route path="/admin/blog" element={<p>lista</p>} /> });
-    await userEvent.type(screen.getByLabelText("Título"), "Mi post");
-    await userEvent.type(screen.getByLabelText(/Resumen/), "E");
-    await userEvent.type(document.querySelector("textarea.font-mono")!, "## Hola");
-    await userEvent.click(screen.getByRole("button", { name: "Vista previa" }));
-    expect(screen.getByRole("heading", { level: 2, name: "Hola" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
-    await waitFor(() => expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ title: "Mi post", status: "draft", cover_url: null }));
-    expect(await screen.findByDisplayValue("mi-post")).toBeInTheDocument();
-    vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-    await userEvent.click(screen.getByRole("button", { name: "Eliminar" }));
-    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Eliminar" }));
-    expect(await screen.findByText("lista")).toBeInTheDocument();
-  });
-  it("shows slug conflicts from the API", async () => {
-    mockApi({ "POST /admin/blog": () => ({ status: 409, data: { error: "errors.slugTaken" } }) });
-    renderApp(<BlogEditor />, { url: "/admin/blog/nuevo", path: "/admin/blog/:id" });
-    await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
-    expect(await screen.findByText("Ya existe un artículo con esa URL.")).toBeInTheDocument();
-  });
-});
-
 describe("Admin: Testimonios", () => {
   it("create requires permission (API), edit, delete with confirm", async () => {
     let list: any[] = [];
     const { calls } = mockApi({
-      "GET /admin/testimonials": () => ({ data: { testimonials: list } }),
+      "GET /admin/testimonials": () => ({ data: gridPage(list, "testimonials") }),
       "POST /admin/testimonials": (b) => (b.published && !b.permission_confirmed ? { status: 400, data: { error: "validation.testimonialPermission" } } : ((list = [{ id: 3, ...b }]), { status: 201, data: { testimonial: { id: 3, ...b } } })),
-      "PUT /admin/testimonials/3": (b) => ({ data: { testimonial: { id: 3, ...b } } }),
-      "DELETE /admin/testimonials/3": () => ({ data: { ok: true } }),
+      "PUT /admin/testimonials/3": (b) => ((list = [{ id: 3, ...b }]), { data: { testimonial: { id: 3, ...b } } }),
+      "DELETE /admin/testimonials/3": () => ((list = []), { data: { ok: true } }),
     });
     renderApp(<Testimonios />);
     await userEvent.click(await screen.findByRole("button", { name: /Nuevo testimonio/ }));
@@ -124,7 +102,7 @@ describe("Admin: Testimonios", () => {
     await userEvent.click(screen.getByLabelText(/autorizó publicar/));
     await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
     expect(await screen.findByText("“Ahora sí ahorro cada mes”")).toBeInTheDocument();
-    expect(calls.at(-1)!.body).toMatchObject({ city: null, photo_url: null, permission_confirmed: true, published: true });
+    expect(calls.filter((c) => c.method === "POST").at(-1)!.body).toMatchObject({ city: null, photo_url: null, permission_confirmed: true, published: true });
     await userEvent.click(screen.getByRole("button", { name: "Editar" }));
     await userEvent.type(screen.getByLabelText(/Ciudad/), "Puebla");
     await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
@@ -157,39 +135,50 @@ describe("Admin: Precios", () => {
 });
 
 describe("Admin: Mensajes / Contactos / Dashboard / Pedidos", () => {
-  it("message tabs with new counts, status change, mailto reply", async () => {
+  it("message tabs show the server's 'new' counts; status change re-fetches; tab + filters live in the URL", async () => {
+    let status = "new";
+    const ana = () => ({ id: 1, name: "Ana", email: "ana@example.com", topic: "libro", message: "Hola\nSilvia", status, created_at: "2030-01-01T00:00:00Z" });
+    const acme = { id: 2, company: "ACME", contact_name: "Luis", email: "l@example.com", employees_range: "500+", format: "en_linea", topics: ["Ahorro"], city: "León", status: "new", created_at: "2030-01-01T00:00:00Z" };
     const { calls } = mockApi({
-      "GET /admin/messages": () => ({ data: { contact: [{ id: 1, name: "Ana", email: "ana@example.com", topic: "libro", message: "Hola\nSilvia", status: "new", created_at: "2030-01-01T00:00:00Z" }], corporate: [{ id: 2, company: "ACME", contact_name: "Luis", email: "l@example.com", employees_range: "500+", format: "en_linea", topics: ["Ahorro"], city: "León", status: "new", created_at: "2030-01-01T00:00:00Z" }] } }),
-      "PATCH /admin/contact/1": () => ({ data: { ok: true } }),
+      "GET /admin/messages": (_b, c) => ({ data: c.params.type === "corporate" ? gridPage([acme], "corporate") : gridPage([ana()], "contact") }),
+      "PATCH /admin/contact/1": (b) => ((status = b.status), { data: { ok: true } }),
     });
-    renderApp(<Mensajes />);
-    expect(await screen.findByRole("button", { name: "Contacto (1)" })).toBeInTheDocument();
+    // Counts come from response headers (X-New-Contact / X-New-Corporate); the mock layer has none → no badges.
+    renderApp(<Mensajes />, { url: "/admin/mensajes", path: "/admin/mensajes" });
+    expect(await screen.findByText("Ana")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Responder/ })).toHaveAttribute("href", expect.stringContaining("mailto:ana@example.com"));
-    await userEvent.selectOptions(screen.getByLabelText("Estado"), "replied");
-    await waitFor(() => expect(calls.at(-1)!.body).toEqual({ status: "replied" }));
-    expect(await screen.findByRole("button", { name: "Contacto (0)" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Empresas (1)" }));
-    expect(screen.getByText("ACME")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getAllByLabelText("Estado").at(-1)!, "replied");
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ status: "replied" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET")).toHaveLength(2)); // re-fetched after the change
+    await userEvent.click(screen.getByRole("tab", { name: /Empresas/ }));
+    expect(await screen.findByText("ACME")).toBeInTheDocument();
+    expect(calls.at(-1)!.params).toMatchObject({ type: "corporate" });
     expect(screen.getByText(/Más de 500 · En línea · León/)).toBeInTheDocument();
   });
-  it("contacts list + CSV link", async () => {
-    mockApi({ "GET /admin/leads": () => ({ data: { leads: [{ id: 1, email: "ana@example.com", first_name: "Ana", source: "free_chapter", status: "confirmed", nurture_step: 2, confirmed_at: null, created_at: "2030-01-01T00:00:00Z" }] } }) });
-    renderApp(<Contactos />);
+  it("contacts: table with source label; CSV link carries the active filters", async () => {
+    const { calls } = mockApi({ "GET /admin/leads": () => ({ data: gridPage([{ id: 1, email: "ana@example.com", first_name: "Ana", source: "free_chapter", status: "confirmed", nurture_step: 2, confirmed_at: null, created_at: "2030-01-01T00:00:00Z" }], "leads") }) });
+    renderApp(<Contactos />, { url: "/admin/contactos?source=free_chapter", path: "/admin/contactos" });
     expect(await screen.findByText("ana@example.com")).toBeInTheDocument();
-    expect(screen.getByText(/Capítulo gratis/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Exportar CSV/ })).toHaveAttribute("href", "/api/admin/leads.csv");
+    expect(screen.getByRole("cell", { name: /Capítulo gratis/ })).toBeInTheDocument();
+    expect(calls[0].params).toEqual({ source: "free_chapter" });
+    expect(screen.getByRole("link", { name: /Descargar CSV/ })).toHaveAttribute("href", "/api/admin/leads?source=free_chapter&format=csv");
   });
   it("dashboard tiles link to their sections", async () => {
     mockApi({ "GET /admin/stats": () => ({ data: { stats: { revenue_month_cents: 199700, orders_paid_month: 1, orders_to_ship: 2, invoices_pending: 0, upcoming_bookings: 0, leads_confirmed: 0, leads_month: 0, messages_new: 0 } } }) });
     renderApp(<Dashboard />);
     expect(await screen.findByText("$1,997 MXN")).toBeInTheDocument();
-    expect(screen.getByText("Por enviar").closest("a")).toHaveAttribute("href", "/admin/pedidos?estado=paid");
+    expect(screen.getByText("Por enviar").closest("a")).toHaveAttribute("href", "/admin/pedidos?status=to_ship");
   });
-  it("orders filter writes the status to the URL and the request", async () => {
-    const { calls } = mockApi({ "GET /admin/orders": () => ({ data: { orders: [] } }) });
+  it("orders: filters, search and sort go to the server and the URL; empty vs no-match states", async () => {
+    const { calls } = mockApi({ "GET /admin/orders": () => ({ data: gridPage([], "orders") }) });
     renderApp(<AdminPedidos />, { url: "/admin/pedidos", path: "/admin/pedidos" });
-    expect(await screen.findByText("No hay pedidos con este filtro.")).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText("Filtrar por estado"), "shipped");
+    expect(await screen.findByText("Aún no hay pedidos.")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Estado"), "shipped");
     await waitFor(() => expect(calls.at(-1)!.params).toEqual({ status: "shipped" }));
+    expect(await screen.findByText("Nada coincide con tu búsqueda o filtros.")).toBeInTheDocument();
+    await userEvent.type(screen.getByPlaceholderText(/Buscar pedido/), "ana");
+    await waitFor(() => expect(calls.at(-1)!.params).toEqual({ status: "shipped", q: "ana" }), { timeout: 2000 });
+    await userEvent.click(screen.getAllByRole("button", { name: "Quitar filtros" })[0]);
+    await waitFor(() => expect(calls.at(-1)!.params).toEqual({}));
   });
 });

@@ -105,23 +105,95 @@ export interface PublicSiteResponse {
 // ── Blog ─────────────────────────────────────────────────────────────────────
 export type BlogCategory = "ahorro" | "inversion" | "deudas" | "retiro" | "habitos";
 export type BlogCta = "libro" | "consulta" | "capitulo";
-export type BlogStatus = "draft" | "published";
+export type BlogStatus = "draft" | "scheduled" | "published";
+
+/** An optimized image in Vercel Blob (api/index.ts processImage): WebP widths + a 1200×630 share crop. */
+export interface MediaImage {
+  id: number;
+  src: string;
+  srcset: string;
+  width: number;
+  height: number;
+  alt: string | null;
+  og_url: string | null;
+}
+
+export interface TocItem {
+  id: string;
+  text: string;
+  level: 2 | 3;
+}
 
 export interface BlogPost {
   id: number;
   slug: string;
   title: string;
   excerpt: string;
+  /** Legacy posts (before the rich editor); new and edited posts use body_html. */
   body_md: string;
+  /** Sanitized HTML (headings carry ids for the table of contents). */
+  body_html: string;
   category: BlogCategory;
   cover_url: string | null;
+  cover_alt: string | null;
+  cover: MediaImage | null;
   cta: BlogCta;
   status: BlogStatus;
   published_at: string | null;
+  scheduled_at: string | null;
   updated_at: string;
+  seo_title: string | null;
+  seo_description: string | null;
+  focus_keyword: string | null;
+  tags: BlogTag[];
+  word_count: number;
+  reading_minutes: number;
+  toc: TocItem[];
 }
 
-export type BlogPostSummary = Omit<BlogPost, "body_md">;
+export interface BlogTag {
+  slug: string;
+  name: string;
+}
+
+export type BlogPostSummary = Omit<BlogPost, "body_md" | "body_html" | "toc">;
+
+/** What the editor sends. Tags are names (created on the fly); cover by media id or URL. */
+export interface BlogPostInput {
+  title: string;
+  slug?: string;
+  excerpt: string;
+  body_html: string;
+  category: BlogCategory;
+  cover_url?: string | null;
+  cover_alt?: string | null;
+  cover_media_id?: number | null;
+  cta: BlogCta;
+  status: BlogStatus;
+  scheduled_at?: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  focus_keyword?: string | null;
+  tags?: string[];
+  /** Optimistic locking: the updated_at the editor loaded; a newer one on the server → 409. */
+  expected_updated_at?: string | null;
+  /** Autosave of a draft: no revision snapshot. */
+  autosave?: boolean;
+}
+
+export interface BlogRevision {
+  id: number;
+  created_at: string;
+  admin_name: string | null;
+  title: string;
+}
+
+export interface BlogListResponse {
+  posts: BlogPostSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
 
 // ── Scheduling ───────────────────────────────────────────────────────────────
 export interface DaySlots {

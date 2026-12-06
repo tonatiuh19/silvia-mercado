@@ -581,19 +581,23 @@ describe("admin: every not-found and validation branch", () => {
   });
 
   it("blog", async () => {
+    const words = `<p>${"palabra ".repeat(40)}</p>`;
+    const live = { title: "T", excerpt: "E", body_html: words, category: "ahorro", status: "published" };
     expect((await admin.get("/api/admin/blog/999")).status).toBe(404);
-    expect((await json(admin, "put", "/api/admin/blog/999", { title: "T", excerpt: "E", body_md: "B", category: "ahorro" })).status).toBe(404);
-    expect((await json(admin, "post", "/api/admin/blog", { title: "", excerpt: "E", body_md: "B", category: "ahorro" })).body.error).toBe("validation.titleRequired");
-    expect((await json(admin, "post", "/api/admin/blog", { title: "T", excerpt: "", body_md: "B", category: "ahorro" })).body.error).toBe("validation.excerptRequired");
-    expect((await json(admin, "post", "/api/admin/blog", { title: "T", excerpt: "E", body_md: "  ", category: "ahorro" })).body.error).toBe("validation.bodyRequired");
-    const a = await json(admin, "post", "/api/admin/blog", { title: "Uno", slug: "Mi Slug!!", excerpt: "E", body_md: "B", category: "ahorro" });
+    expect((await json(admin, "put", "/api/admin/blog/999", live)).status).toBe(404);
+    expect((await json(admin, "post", "/api/admin/blog", { ...live, title: "" })).body.error).toBe("validation.titleRequired");
+    expect((await json(admin, "post", "/api/admin/blog", { ...live, excerpt: "" })).body.error).toBe("validation.excerptRequired");
+    expect((await json(admin, "post", "/api/admin/blog", { ...live, body_html: "<p> </p>" })).body.error).toBe("validation.bodyRequired");
+    // Drafts may be incomplete (that's what autosave saves).
+    expect((await json(admin, "post", "/api/admin/blog", { title: "Idea", excerpt: "", body_html: "", category: "ahorro", status: "draft" })).status).toBe(201);
+    const a = await json(admin, "post", "/api/admin/blog", { ...live, title: "Uno", slug: "Mi Slug!!" });
     expect(a.body.post.slug).toBe("mi-slug");
-    const b = await json(admin, "post", "/api/admin/blog", { title: "Dos", excerpt: "E", body_md: "B", category: "ahorro" });
-    expect((await json(admin, "put", `/api/admin/blog/${b.body.post.id}`, { title: "Dos", slug: "mi-slug", excerpt: "E", body_md: "B", category: "ahorro" })).body.error).toBe("errors.slugTaken");
+    const b = await json(admin, "post", "/api/admin/blog", { ...live, title: "Dos" });
+    expect((await json(admin, "put", `/api/admin/blog/${b.body.post.id}`, { ...live, title: "Dos", slug: "mi-slug" })).body.error).toBe("errors.slugTaken");
     // Saving a post with its own slug is fine.
-    expect((await json(admin, "put", `/api/admin/blog/${a.body.post.id}`, { title: "Uno", slug: "mi-slug", excerpt: "E2", body_md: "B", category: "ahorro" })).status).toBe(200);
+    expect((await json(admin, "put", `/api/admin/blog/${a.body.post.id}`, { ...live, title: "Uno", slug: "mi-slug", excerpt: "E2" })).status).toBe(200);
     expect((await admin.get(`/api/admin/blog/${a.body.post.id}`)).body.post.excerpt).toBe("E2");
-    expect((await admin.get("/api/admin/blog")).body.posts).toHaveLength(2);
+    expect((await admin.get("/api/admin/blog")).body.total).toBe(3);
   });
 
   it("CSV export headers", async () => {

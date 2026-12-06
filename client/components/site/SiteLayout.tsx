@@ -139,6 +139,8 @@ function Footer() {
             <li><Link className="hover:text-pink" to="/aviso-de-privacidad">{t("footer.privacy")}</Link></li>
             <li><Link className="hover:text-pink" to="/terminos">{t("footer.terms")}</Link></li>
             <li><Link className="hover:text-pink" to="/reembolsos">{t("footer.refunds")}</Link></li>
+            {/* Discreet staff entrance (the panel itself is noindex and role-protected). */}
+            <li><Link className="text-white/50 hover:text-pink" to="/admin/entrar" rel="nofollow">{t("footer.staff")}</Link></li>
           </ul>
         </div>
       </div>

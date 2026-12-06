@@ -1,6 +1,5 @@
 import { Helmet } from "react-helmet-async";
 import { useLocation } from "react-router-dom";
-import type { BlogPost } from "@shared/api";
 import { useAppSelector } from "@/store/hooks";
 import { DEFAULT_IMAGE, LANG, LOCALE, OG_SIZE, SITE_NAME, SITE_URL, headTagsFor, safeJson, seoFor, type HeadTag } from "@/seo/pages";
 
@@ -70,7 +69,7 @@ function explicitTags(p: Explicit, pathname: string): HeadTag[] {
  * Every route renders exactly one PageMeta.
  *  - Public pages: <PageMeta path="/libro" /> → client/seo/pages.ts (same tags the prerendered HTML ships).
  *  - Private / utility pages: explicit props with noIndex.
- *  - Blog posts: explicit props (blogPostMeta) mirroring the API's server-rendered HTML.
+ *  - Blog posts: explicit props built from the API's `seo` (the same values its server-rendered HTML uses).
  */
 export default function PageMeta(props: Props) {
   const { pathname } = useLocation();
@@ -92,48 +91,4 @@ export default function PageMeta(props: Props) {
       })}
     </Helmet>
   );
-}
-
-/** Blog post meta + Article / Breadcrumb JSON-LD (the API renders the same for crawlers). */
-export function blogPostMeta(post: BlogPost, categoryLabel: string): Explicit {
-  const url = `${SITE_URL}/blog/${post.slug}`;
-  const image = post.cover_url || DEFAULT_IMAGE;
-  return {
-    title: `${post.title} · Silvia Mercado`,
-    description: post.excerpt,
-    canonical: `/blog/${post.slug}`,
-    image,
-    imageAlt: post.title,
-    ogType: "article",
-    publishedTime: post.published_at,
-    modifiedTime: post.updated_at,
-    jsonLd: {
-      "@context": "https://schema.org",
-      "@graph": [
-        {
-          "@type": "BlogPosting",
-          "@id": `${url}#article`,
-          headline: post.title,
-          description: post.excerpt,
-          image: abs(image),
-          datePublished: post.published_at,
-          dateModified: post.updated_at,
-          inLanguage: LANG,
-          articleSection: categoryLabel,
-          mainEntityOfPage: url,
-          author: { "@type": "Person", "@id": `${SITE_URL}/#silvia`, name: "Silvia Mercado", url: `${SITE_URL}/sobre-mi` },
-          publisher: { "@id": `${SITE_URL}/#negocio` },
-          isPartOf: { "@id": `${SITE_URL}/blog#blog` },
-        },
-        {
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            { "@type": "ListItem", position: 1, name: "Inicio", item: `${SITE_URL}/` },
-            { "@type": "ListItem", position: 2, name: "Blog", item: `${SITE_URL}/blog` },
-            { "@type": "ListItem", position: 3, name: post.title, item: url },
-          ],
-        },
-      ],
-    },
-  };
 }

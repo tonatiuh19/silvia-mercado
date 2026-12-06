@@ -1,15 +1,15 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, ShieldCheck, UserX, UserCheck } from "lucide-react";
 import { ADMIN_ROLES, type AdminMember, type AdminRole } from "@shared/api";
 import { PortalPage } from "@/components/portal/PortalShell";
 import { Field, FormError, Spinner, btnPrimary, btnSmall, inputClass } from "@/components/site/primitives";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { fetchTeam, inviteMember, updateMember } from "@/store/slices/adminSlice";
+import { inviteMember, updateMember } from "@/store/slices/adminSlice";
+import { GridCards, GridToolbar, useAdminGrid } from "@/components/admin/AdminGrid";
 import { translateApiError } from "@/lib/api";
 import { formatShortDate } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { ListSkeleton } from "@/components/ui/Skeleton";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -17,14 +17,12 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export default function Equipo() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { team, saving, error, loaded } = useAppSelector((s) => s.admin);
+  const { saving, error } = useAppSelector((s) => s.admin);
+  const g = useAdminGrid("team", "/admin/team", { filters: ["role", "active"] });
   const me = useAppSelector((s) => s.auth.admin.user);
   const [form, setForm] = useState<{ email: string; first_name: string; role: AdminRole } | null>(null);
   const [formError, setFormError] = useState("");
 
-  useEffect(() => {
-    void dispatch(fetchTeam());
-  }, [dispatch]);
 
   async function invite(e: FormEvent) {
     e.preventDefault();
@@ -32,7 +30,10 @@ export default function Equipo() {
     if (!EMAIL_RE.test(form.email.trim())) return setFormError(t("validation.email"));
     setFormError("");
     const r = await dispatch(inviteMember({ email: form.email.trim(), first_name: form.first_name.trim() || undefined, role: form.role }));
-    if (inviteMember.fulfilled.match(r)) setForm(null);
+    if (inviteMember.fulfilled.match(r)) {
+      setForm(null);
+      void g.reload();
+    }
   }
 
   const name = (m: AdminMember) => [m.first_name, m.last_name].filter(Boolean).join(" ") || m.email;
@@ -86,45 +87,61 @@ export default function Equipo() {
         </div>
       ) : null}
 
-      {!loaded["admin/team"] ? (
-        <ListSkeleton rows={3} actions={2} badge={false} />
-      ) : (
-        <ul className="space-y-3">
-          {team.map((m) => {
-            const isMe = me?.email === m.email;
-            return (
-              <li key={m.id} className={cn("flex flex-col gap-3 rounded-3xl bg-white p-4 ring-1 ring-border sm:flex-row sm:items-center sm:justify-between sm:p-5", !m.active && "opacity-60")}>
-                <div className="min-w-0">
-                  <p className="flex items-center gap-2 font-semibold text-navy-950">
-                    {m.role === "owner" ? <ShieldCheck className="h-4 w-4 shrink-0 text-pink-ink" aria-hidden /> : null}
-                    <span className="truncate">{name(m)}</span>
-                    {isMe ? <span className="rounded-full bg-navy-tint px-2 py-0.5 text-xs font-medium text-navy">{t("admin.team.you")}</span> : null}
-                  </p>
-                  <p className="truncate text-sm text-slate-600">{m.email}</p>
-                  <p className="text-xs text-slate-500">
-                    {m.active ? (m.last_login_at ? t("admin.team.lastLogin", { date: formatShortDate(m.last_login_at) }) : t("admin.team.neverLoggedIn")) : t("admin.team.inactive")}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="sr-only" htmlFor={`role-${m.id}`}>
-                    {t("admin.team.role")}
-                  </label>
-                  <select id={`role-${m.id}`} value={m.role} disabled={saving || !m.active} onChange={(e) => void dispatch(updateMember({ id: m.id, patch: { role: e.target.value as AdminRole } }))} className={cn(inputClass, "w-auto py-2")}>
-                    {ADMIN_ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {t(`admin.team.roles.${r}`)}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" className={btnSmall} disabled={saving} onClick={() => void dispatch(updateMember({ id: m.id, patch: { active: !m.active } }))}>
-                    {m.active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />} {t(m.active ? "admin.team.deactivate" : "admin.team.reactivate")}
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <GridToolbar
+        api={g}
+        searchPlaceholder={t("admin.team.search")}
+        filters={[
+          { key: "role", label: t("admin.team.role"), options: ADMIN_ROLES.map((r) => ({ value: r, label: t(`admin.team.roles.${r}`) })) },
+          { key: "active", label: t("admin.team.access"), options: [{ value: "yes", label: t("admin.team.withAccess") }, { value: "no", label: t("admin.team.inactive") }] },
+        ]}
+        sortOptions={[
+          { value: "role:asc", label: t("admin.team.byRole") },
+          { value: "email:asc", label: t("admin.team.byEmail") },
+          { value: "last_login:desc", label: t("admin.team.byLogin") },
+        ]}
+      />
+      <GridCards<AdminMember>
+        api={g}
+        empty={t("admin.team.empty")}
+        rows={3}
+        render={(m) => {
+          const isMe = me?.email === m.email;
+          const update = async (patch: Parameters<typeof updateMember>[0]["patch"]) => {
+            await dispatch(updateMember({ id: m.id, patch }));
+            void g.reload();
+          };
+          return (
+            <div className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", !m.active && "opacity-60")}>
+              <div className="min-w-0">
+                <p className="flex items-center gap-2 font-semibold text-navy-950">
+                  {m.role === "owner" ? <ShieldCheck className="h-4 w-4 shrink-0 text-pink-ink" aria-hidden /> : null}
+                  <span className="truncate">{name(m)}</span>
+                  {isMe ? <span className="rounded-full bg-navy-tint px-2 py-0.5 text-xs font-medium text-navy">{t("admin.team.you")}</span> : null}
+                </p>
+                <p className="truncate text-sm text-slate-600">{m.email}</p>
+                <p className="text-xs text-slate-500">
+                  {m.active ? (m.last_login_at ? t("admin.team.lastLogin", { date: formatShortDate(m.last_login_at) }) : t("admin.team.neverLoggedIn")) : t("admin.team.inactive")}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="sr-only" htmlFor={`role-${m.id}`}>
+                  {t("admin.team.role")}
+                </label>
+                <select id={`role-${m.id}`} value={m.role} disabled={saving || !m.active} onChange={(e) => void update({ role: e.target.value as AdminRole })} className={cn(inputClass, "w-auto py-2")}>
+                  {ADMIN_ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {t(`admin.team.roles.${r}`)}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className={btnSmall} disabled={saving} onClick={() => void update({ active: !m.active })}>
+                  {m.active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />} {t(m.active ? "admin.team.deactivate" : "admin.team.reactivate")}
+                </button>
+              </div>
+            </div>
+          );
+        }}
+      />
     </PortalPage>
   );
 }

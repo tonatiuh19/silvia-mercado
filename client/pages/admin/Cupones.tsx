@@ -7,8 +7,8 @@ import { Field, FormError, Spinner, btnPrimary, btnSmall, inputClass } from "@/c
 import { cn } from "@/lib/cn";
 import { formatMXN, formatShortDate, localInputToIso } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { deleteCoupon, fetchCoupons, fetchProducts, saveCoupon } from "@/store/slices/adminSlice";
-import { ListSkeleton } from "@/components/ui/Skeleton";
+import { deleteCoupon, fetchProducts, saveCoupon } from "@/store/slices/adminSlice";
+import { GridCards, GridToolbar, useAdminGrid } from "@/components/admin/AdminGrid";
 
 /** Form state: pesos and local dates as the admin types them; converted on save. */
 type Draft = {
@@ -71,12 +71,11 @@ function couponToDraft(c: Coupon): Draft {
 export default function Cupones() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { coupons, products, saving, error } = useAppSelector((s) => s.admin);
-  const loaded = useAppSelector((s) => s.admin.loaded);
+  const { products, saving, error } = useAppSelector((s) => s.admin);
+  const g = useAdminGrid("coupons", "/admin/coupons", { filters: ["state", "type"] });
   const [editing, setEditing] = useState<{ id: number | null; d: Draft } | null>(null);
 
   useEffect(() => {
-    void dispatch(fetchCoupons());
     void dispatch(fetchProducts());
   }, [dispatch]);
 
@@ -99,7 +98,10 @@ export default function Cupones() {
           onSubmit={async (e) => {
             e.preventDefault();
             const r = await dispatch(saveCoupon({ id: editing.id, body: draftToInput(editing.d) }));
-            if (saveCoupon.fulfilled.match(r)) setEditing(null);
+            if (saveCoupon.fulfilled.match(r)) {
+              setEditing(null);
+              void g.reload();
+            }
           }}
         >
           <Field label={t("admin.coupons.code")} hint={t("admin.coupons.codeHint")}>
@@ -178,16 +180,28 @@ export default function Cupones() {
         <FormError error={error} />
       )}
 
-      {!loaded["admin/coupons"] ? (
-        <ListSkeleton rows={3} actions={2} />
-      ) : !coupons.length ? (
-        <p className="rounded-3xl bg-white p-6 text-slate-600 ring-1 ring-border">{t("admin.coupons.empty")}</p>
-      ) : (
-        <ul className="grid gap-3 md:grid-cols-2">
-          {coupons.map((c) => {
+      <GridToolbar
+        api={g}
+        searchPlaceholder={t("admin.coupons.search")}
+        filters={[
+          { key: "state", label: t("common.status"), options: [{ value: "live", label: t("admin.coupons.stateLive") }, { value: "expired", label: t("admin.coupons.expired") }, { value: "used_up", label: t("admin.coupons.usedUp") }, { value: "inactive", label: t("admin.coupons.inactive") }] },
+          { key: "type", label: t("admin.coupons.type"), options: [{ value: "percent", label: t("admin.coupons.typePercent") }, { value: "fixed", label: t("admin.coupons.typeFixed") }] },
+        ]}
+        sortOptions={[
+          { value: "created_at:desc", label: t("admin.grid.newest") },
+          { value: "uses:desc", label: t("admin.coupons.byUses") },
+          { value: "expires_at:asc", label: t("admin.coupons.byExpiry") },
+          { value: "code:asc", label: t("admin.coupons.byCode") },
+        ]}
+      />
+      <GridCards<Coupon>
+        api={g}
+        empty={t("admin.coupons.empty")}
+        rows={3}
+        render={(c) => {
             const badge = status(c);
             return (
-              <li key={c.id} className={cn("min-w-0 rounded-3xl bg-white p-5 ring-1 ring-border", badge && "opacity-70")}>
+              <div className={cn(badge && "opacity-70")}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <p className="break-all font-mono text-lg font-bold tracking-wider text-navy-950">{c.code}</p>
                   {badge ? <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{badge}</span> : null}
@@ -204,20 +218,26 @@ export default function Cupones() {
                   <button type="button" className={btnSmall} onClick={() => setEditing({ id: c.id, d: couponToDraft(c) })}>
                     {t("common.edit")}
                   </button>
-                  <button type="button" className={btnSmall} onClick={() => void dispatch(saveCoupon({ id: c.id, body: { ...draftToInput(couponToDraft(c)), starts_at: c.starts_at, expires_at: c.expires_at, active: !c.active } }))}>
+                  <button type="button" className={btnSmall} onClick={async () => {
+                      await dispatch(saveCoupon({ id: c.id, body: { ...draftToInput(couponToDraft(c)), starts_at: c.starts_at, expires_at: c.expires_at, active: !c.active } }));
+                      void g.reload();
+                    }}>
                     {c.active ? t("admin.coupons.deactivate") : t("admin.coupons.activate")}
                   </button>
                   {c.uses_count === 0 ? (
-                    <button type="button" className={btnSmall} onClick={() => window.confirm(t("common.confirmDelete")) && dispatch(deleteCoupon(c.id))}>
+                    <button type="button" className={btnSmall} onClick={async () => {
+                      if (!window.confirm(t("common.confirmDelete"))) return;
+                      await dispatch(deleteCoupon(c.id));
+                      void g.reload();
+                    }}>
                       {t("common.delete")}
                     </button>
                   ) : null}
                 </div>
-              </li>
+              </div>
             );
-          })}
-        </ul>
-      )}
+        }}
+      />
     </PortalPage>
   );
 }
