@@ -123,8 +123,8 @@ describe("admin bookings + availability", () => {
     const ok = await json(admin, "put", "/api/admin/availability", { rules: [{ weekday: 6, start_time: "09:00", end_time: "13:00" }] });
     expect(ok.body.rules).toEqual([expect.objectContaining({ weekday: 6, start_time: "09:00", end_time: "13:00" })]);
 
-    const block = await json(admin, "post", "/api/admin/availability/blocks", { starts_at: "2030-01-01T00:00:00Z", ends_at: "2030-01-02T00:00:00Z", reason: "Vacaciones" });
+    const block = await json(admin, "post", "/api/admin/availability/blocks", { kind: "vacation", all_day: true, start_date: "2030-01-01", end_date: "2030-01-01", reason: "Vacaciones" });
     expect(block.status).toBe(201);
-    expect((await json(admin, "post", "/api/admin/availability/blocks", { starts_at: "2030-01-02T00:00:00Z", ends_at: "2030-01-01T00:00:00Z" })).status).toBe(400);
+    expect((await json(admin, "post", "/api/admin/availability/blocks", { kind: "vacation", all_day: true, start_date: "2030-01-02", end_date: "2030-01-01" })).status).toBe(400);
   });
 });

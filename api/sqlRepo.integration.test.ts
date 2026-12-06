@@ -87,7 +87,7 @@ describe("settings / catalog / availability (read-only for live config)", () => 
   it("availability rules read as HH:MM; blocks create / list / delete", async () => {
     for (const r of await repo.getAvailabilityRules()) expect(r.start_time).toMatch(/^\d{2}:\d{2}$/);
     const start = new Date(Date.now() + 400 * 86400_000);
-    const id = await repo.createBlock({ starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 3600_000).toISOString(), reason: `${run}vacaciones` });
+    const id = (await repo.createBlocks([{ starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 3600_000).toISOString(), reason: `${run}vacaciones`, kind: "vacation", all_day: false, series_id: null }], null))[0];
     expect((await repo.listBlocks(start.toISOString(), new Date(start.getTime() + 7200_000).toISOString())).map((b) => b.id)).toContain(id);
     await repo.deleteBlock(id);
     expect((await repo.listBlocks(start.toISOString(), new Date(start.getTime() + 7200_000).toISOString())).map((b) => b.id)).not.toContain(id);
@@ -128,7 +128,7 @@ describe("bookings under the lock", () => {
     const { id: orderId, product } = await order(u.id);
     const slot = futureWeekdaySlot(55, "12:00");
     const ends = new Date(new Date(slot).getTime() + 30 * 60000).toISOString();
-    await repo.createBlock({ starts_at: slot, ends_at: ends, reason: `${run}bloqueo` });
+    (await repo.createBlocks([{ starts_at: slot, ends_at: ends, reason: `${run}bloqueo`, kind: "vacation", all_day: false, series_id: null }], null))[0];
     expect(await repo.createBookingIfFree({ user_id: u.id, product_id: product.id, order_id: orderId, starts_at: slot, ends_at: ends, status: "pending_payment", goal: null, manage_token_hash: sha256(`${run}b`), hold_expires_at: null }, now())).toBeNull();
   });
 });
@@ -335,6 +335,102 @@ describe("admin grids on TiDB", () => {
     }
     expect((await repo.grid("leads", { ...base, q: "ana_100%", limit: 100 })).rows.filter((r) => r.email.startsWith(run))).toHaveLength(4);
     expect((await repo.grid("leads", { ...base, q: `${run}grid0_`, limit: 100 })).total).toBe(0); // "_" literal
+  });
+});
+
+describe("digital books on TiDB", () => {
+  it("books + product links, access (grant / revoke / restore), 3 devices, progress, paid-order back-fill, one-use login links", async () => {
+    const product = (await repo.getProductBySku("book-digital"))!;
+    const id = await repo.createEbook({ slug: `${run}libro`, title: `${run}Libro`, subtitle: null, cover_url: null, file_path: `ebooks/${run}x.pdf`, bytes: 1234, pages: 10, allow_download: false, active: true });
+    await repo.setEbookProducts(id, [product.id]);
+    expect(await repo.getEbookBySlug(`${run}libro`)).toMatchObject({ id, product_ids: [product.id], bytes: 1234, pages: 10, allow_download: false, active: true });
+    expect(await repo.ebookIdsForProducts([product.id])).toContain(id);
+    const u = await user("lector");
+    const o = await order(u.id);
+    await repo.updateOrder(o.id, { status: "paid", paid_at: now() });
+    expect((await repo.paidOrdersWithProducts([o.product.id])).some((x) => x.order_id === o.id && x.user_id === u.id)).toBe(true);
+    const aid = await repo.grantEbookAccess({ ebook_id: id, user_id: u.id, order_id: o.id, source: "purchase" });
+    expect(await repo.grantEbookAccess({ ebook_id: id, user_id: u.id, order_id: null, source: "grant" })).toBe(aid); // idempotent
+    for (const d of ["a", "b", "c"]) expect(await repo.touchEbookDevice(aid, d.repeat(64), "UA", 3)).toBe(true);
+    expect(await repo.touchEbookDevice(aid, "d".repeat(64), "UA", 3)).toBe(false);
+    expect(await repo.touchEbookDevice(aid, "a".repeat(64), "UA", 3)).toBe(true);
+    await repo.saveReadingProgress(aid, 7, now());
+    const readers = await repo.listEbookReaders(id);
+    expect(readers[0]).toMatchObject({ id: aid, email: u.email, order_number: o.number, devices: 3, last_page: 7, source: "purchase" });
+    await repo.resetEbookDevices(aid);
+    expect((await repo.listEbookReaders(id))[0].devices).toBe(0);
+    await repo.setEbookAccessRevoked(aid, true);
+    expect(await repo.listUserEbookAccess(u.id)).toEqual([]);
+    expect((await repo.countEbookReaders()).get(id) ?? 0).toBe(0);
+    await repo.setEbookAccessRevoked(aid, false);
+    expect((await repo.listUserEbookAccess(u.id)).map((a) => a.id)).toEqual([aid]);
+    const hash = sha256(`${run}link`);
+    await repo.createLoginLink({ user_id: u.id, token_hash: hash, redirect: "/cuenta/libros/x", expires_at: new Date(Date.now() + 86400_000).toISOString() });
+    expect(await repo.consumeLoginLink(hash, now())).toEqual({ user_id: u.id, redirect: "/cuenta/libros/x" });
+    expect(await repo.consumeLoginLink(hash, now())).toBeNull();
+    await repo.updateEbook(id, { slug: `${run}libro`, title: `${run}Libro 2`, subtitle: "s", cover_url: null, file_path: `ebooks/${run}x.pdf`, bytes: 1234, pages: 11, allow_download: true, active: false });
+    expect(await repo.ebookIdsForProducts([product.id])).not.toContain(id); // inactive
+    await cleanup.query("DELETE FROM ebook_devices WHERE access_id = ?", [aid]);
+    await cleanup.query("DELETE FROM ebook_access WHERE ebook_id = ?", [id]);
+    await cleanup.query("DELETE FROM ebook_products WHERE ebook_id = ?", [id]);
+    await cleanup.query("DELETE FROM login_links WHERE user_id = ?", [u.id]);
+    await cleanup.query("DELETE FROM ebooks WHERE id = ?", [id]);
+  });
+});
+
+describe("blog editor v3 on TiDB", () => {
+  it("editor copy (internal notes) round-trips and never leaks into summaries; previews upsert per post and purge", async () => {
+    const id = await repo.createBlogPost(blogWrite({ slug: `${run}notas`, title: "Notas", body_html: "<p>Hola</p>", body_editor: '<p><span class="note" data-note="ojo">Hola</span></p>', published_at: now() }));
+    expect((await repo.getBlogPost(id))!.body_editor).toContain('data-note="ojo"');
+    await repo.updateBlogPost(id, { ...blogWrite({ slug: `${run}notas`, title: "Notas", body_html: "<p>Hola</p>", body_editor: null }), published_at: now() });
+    expect((await repo.getBlogPost(id))!.body_editor).toBeNull();
+    const { rows } = await repo.listBlogPosts({ visibleAt: now(), limit: 50, q: `${run}` });
+    for (const r of rows) expect(r).not.toHaveProperty("body_editor");
+
+    const exp = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const payload = JSON.stringify({ post: { slug: `${run}notas` } });
+    const a = await repo.saveBlogPreview({ post_id: id, payload, created_by: null, expires_at: exp });
+    const b = await repo.saveBlogPreview({ post_id: id, payload: payload.replace("notas", "notas2"), created_by: null, expires_at: exp });
+    expect(b).toBe(a);
+    expect((await repo.getBlogPreview(a))!.payload).toContain("notas2");
+    const loose = await repo.saveBlogPreview({ post_id: null, payload, created_by: null, expires_at: new Date(Date.now() - 1000).toISOString() });
+    expect(loose).not.toBe(a);
+    expect(await repo.purgeBlogPreviews(now())).toBeGreaterThanOrEqual(1);
+    expect(await repo.getBlogPreview(loose)).toBeNull();
+    expect(await repo.getBlogPreview(a)).not.toBeNull();
+  });
+});
+
+describe("owner calendar on TiDB", () => {
+  it("typed blocks: series create (one transaction), get, update, delete this-and-following", async () => {
+    const base = Date.now() + 420 * 86400_000;
+    const at = (d: number) => new Date(base + d * 86400_000).toISOString();
+    const rows = [0, 7, 14].map((d) => ({ starts_at: at(d), ends_at: new Date(Date.parse(at(d)) + 3600_000).toISOString(), reason: `${run}serie`, kind: "training" as const, all_day: false, series_id: `${run}`.padEnd(36, "x").slice(0, 36) }));
+    const ids = await repo.createBlocks(rows, null);
+    expect(ids).toHaveLength(3);
+    expect(await repo.getBlock(ids[0])).toMatchObject({ kind: "training", all_day: false, series_id: rows[0].series_id, reason: `${run}serie` });
+    await repo.updateBlock(ids[0], { ...rows[0], kind: "vacation", all_day: true, reason: `${run}editado` });
+    expect(await repo.getBlock(ids[0])).toMatchObject({ kind: "vacation", all_day: true, reason: `${run}editado` });
+    expect(await repo.deleteBlockSeries(rows[0].series_id!, rows[1].starts_at)).toBe(2);
+    expect((await repo.listBlocks(at(-1), at(20))).filter((b) => b.series_id === rows[0].series_id).map((b) => b.id)).toEqual([ids[0]]);
+    expect(await repo.getBlock(ids[1])).toBeNull();
+    await repo.deleteBlock(ids[0]);
+  });
+
+  it("orders by paid time and blog posts by publish / schedule time", async () => {
+    const u = await user("cal");
+    const o = await order(u.id);
+    const paid = new Date(Date.now() - 3600_000).toISOString();
+    await repo.updateOrder(o.id, { status: "paid", paid_at: paid });
+    const from = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const to = new Date(Date.now() + 60_000).toISOString();
+    expect((await repo.listOrdersPaidBetween(from, to, 500)).map((x) => x.id)).toContain(o.id);
+    expect((await repo.listOrdersPaidBetween(to, new Date(Date.now() + 3600_000).toISOString(), 500)).map((x) => x.id)).not.toContain(o.id);
+    const when = new Date(Date.now() + 500 * 86400_000).toISOString();
+    const sched = await repo.createBlogPost(blogWrite({ slug: `${run}cal`, title: "Programado", status: "scheduled", scheduled_at: when, published_at: null }));
+    await repo.createBlogPost(blogWrite({ slug: `${run}cal-draft`, title: "Borrador", status: "draft", scheduled_at: null, published_at: null }));
+    const cal = await repo.listBlogCalendar(new Date(Date.parse(when) - 60_000).toISOString(), new Date(Date.parse(when) + 60_000).toISOString());
+    expect(cal).toEqual([{ id: sched, slug: `${run}cal`, title: "Programado", status: "scheduled", at: when.replace(/\.\d{3}Z$/, ".000Z") }]);
   });
 });
 

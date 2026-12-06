@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { BarChart3, CalendarClock, CalendarDays, FileText, Inbox, MessageSquareQuote, Package, Settings, Tag, TicketPercent, UserCog, Users } from "lucide-react";
+import { BarChart3, BookOpen, CalendarClock, CalendarDays, CalendarRange, FileText, Inbox, MessageSquareQuote, Package, Settings, Tag, TicketPercent, UserCog, Users } from "lucide-react";
 import { canAccess, type AdminArea } from "@shared/adminAccess";
 import PortalShell, { type PortalNavItem } from "@/components/portal/PortalShell";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
@@ -16,8 +16,10 @@ export default function AdminShell() {
   const all: Array<PortalNavItem & { area: AdminArea }> = [
     { area: "dashboard", to: "/admin", end: true, labelKey: "admin.nav.dashboard", icon: BarChart3 },
     { area: "orders", to: "/admin/pedidos", labelKey: "admin.nav.orders", icon: Package, section: "admin.sections.sales", badge: (stats?.orders_to_ship ?? 0) + (stats?.invoices_pending ?? 0) || undefined },
+    { area: "books", to: "/admin/libros", labelKey: "admin.nav.books", icon: BookOpen, section: "admin.sections.sales" },
     { area: "prices", to: "/admin/precios", labelKey: "admin.nav.products", icon: Tag, section: "admin.sections.sales" },
     { area: "coupons", to: "/admin/cupones", labelKey: "admin.nav.coupons", icon: TicketPercent, section: "admin.sections.sales" },
+    { area: "agenda", to: "/admin/calendario", labelKey: "admin.nav.calendar", icon: CalendarRange, section: "admin.sections.agenda" },
     { area: "agenda", to: "/admin/citas", labelKey: "admin.nav.bookings", icon: CalendarDays, section: "admin.sections.agenda" },
     { area: "agenda", to: "/admin/disponibilidad", labelKey: "admin.nav.availability", icon: CalendarClock, section: "admin.sections.agenda" },
     { area: "messages", to: "/admin/mensajes", labelKey: "admin.nav.messages", icon: Inbox, section: "admin.sections.marketing", badge: stats?.messages_new || undefined },

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Download, FileText, Truck } from "lucide-react";
+import { BookOpen, Download, FileText, Truck } from "lucide-react";
 import { PortalPage, StatusBadge } from "@/components/portal/PortalShell";
 import { btnSmall } from "@/components/site/primitives";
 import { formatMXN, formatShortDate, formatWhen } from "@/lib/format";
@@ -41,6 +41,15 @@ export default function Pedidos() {
                 </div>
                 <StatusBadge group="order" status={o.status} />
               </div>
+{o.ebooks?.length ? (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {o.ebooks.map((b) => (
+                    <Link key={b.slug} to={`/cuenta/libros/${b.slug}`} className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-navy px-4 text-sm font-semibold text-white">
+                      <BookOpen className="h-4 w-4" /> {t("account.books.readNamed", { title: b.title })}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
               {o.downloads.length ? (
                 <div className="mt-4">
                   <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-navy-950">

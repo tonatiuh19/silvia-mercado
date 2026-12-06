@@ -55,12 +55,20 @@ export async function purgeTestLeftovers(pool: Pool, opts: { dryRun?: boolean; p
   // Children first (RESTRICT FKs): bookings → orders (items / downloads cascade) → users (sessions / otps cascade).
   await pool.query(`DELETE FROM bookings WHERE user_id IN (${users})`, EMAIL_LIKE);
   await pool.query(`DELETE FROM orders WHERE user_id IN (${users})`, EMAIL_LIKE);
+  await pool.query(`DELETE l FROM login_links l JOIN users u ON u.id = l.user_id WHERE ${emailWhere("u.email")}`, EMAIL_LIKE);
+  await pool.query(`DELETE d FROM ebook_devices d JOIN ebook_access a ON a.id = d.access_id JOIN users u ON u.id = a.user_id WHERE ${emailWhere("u.email")}`, EMAIL_LIKE);
+  await pool.query(`DELETE a FROM ebook_access a JOIN users u ON u.id = a.user_id WHERE ${emailWhere("u.email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM users WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM admins WHERE ${emailWhere("email")}`, EMAIL_LIKE); // sessions / otps cascade
   await pool.query(`DELETE FROM leads WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM contact_messages WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM corporate_requests WHERE ${emailWhere("email")}`, EMAIL_LIKE);
   await pool.query(`DELETE FROM email_log WHERE ${emailWhere("to_email")}`, EMAIL_LIKE);
+  await pool.query(`DELETE FROM blog_previews WHERE payload LIKE ?`, [`%${TEST_PREFIX}%`]);
+  await pool.query(`DELETE d FROM ebook_devices d JOIN ebook_access a ON a.id = d.access_id JOIN ebooks e ON e.id = a.ebook_id WHERE e.slug LIKE ?`, [`${TEST_PREFIX}%`]);
+  await pool.query(`DELETE a FROM ebook_access a JOIN ebooks e ON e.id = a.ebook_id WHERE e.slug LIKE ?`, [`${TEST_PREFIX}%`]);
+  await pool.query(`DELETE p FROM ebook_products p JOIN ebooks e ON e.id = p.ebook_id WHERE e.slug LIKE ?`, [`${TEST_PREFIX}%`]);
+  await pool.query(`DELETE FROM ebooks WHERE slug LIKE ?`, [`${TEST_PREFIX}%`]);
   await pool.query(`DELETE FROM blog_posts WHERE slug LIKE ?`, [`${TEST_PREFIX}%`]); // tags links, revisions, redirects cascade
   await pool.query(`DELETE FROM blog_tags WHERE slug LIKE ?`, [`${TEST_PREFIX}%`]);
   await pool.query(`DELETE FROM media WHERE sha LIKE ?`, [`${TEST_PREFIX}%`]);

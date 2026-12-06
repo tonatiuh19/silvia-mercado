@@ -178,7 +178,7 @@ describe("checkout edge cases", () => {
 
   it("a slot inside an admin block can't be bought", async () => {
     const slot = futureWeekdaySlot();
-    await ctx.repo.createBlock({ starts_at: new Date(new Date(slot).getTime() - 3600_000).toISOString(), ends_at: new Date(new Date(slot).getTime() + 3600_000).toISOString(), reason: "Vacaciones" });
+    (await ctx.repo.createBlocks([{ starts_at: new Date(new Date(slot).getTime() - 3600_000).toISOString(), ends_at: new Date(new Date(slot).getTime() + 3600_000).toISOString(), reason: "Vacaciones", kind: "vacation", all_day: false, series_id: null }], null))[0];
     const agent = await signIn(ctx.app, "ana@example.com");
     expect((await json(agent, "post", "/api/checkout", { sku: "svc-audit", contact, starts_at: slot, accept_terms: true })).status).toBe(409);
   });
@@ -520,8 +520,8 @@ describe("admin: every not-found and validation branch", () => {
   });
 
   it("availability blocks delete + overlapping rules", async () => {
-    const b = await json(admin, "post", "/api/admin/availability/blocks", { starts_at: "2030-01-01T00:00:00Z", ends_at: "2030-01-02T00:00:00Z" });
-    expect((await json(admin, "delete", `/api/admin/availability/blocks/${b.body.block.id}`)).status).toBe(200);
+    const b = await json(admin, "post", "/api/admin/availability/blocks", { kind: "other", all_day: true, start_date: "2030-01-01", end_date: "2030-01-01" });
+    expect((await json(admin, "delete", `/api/admin/availability/blocks/${b.body.blocks[0].id}`)).status).toBe(200);
     expect((await json(admin, "put", "/api/admin/availability", { rules: [{ weekday: 1, start_time: "10:00", end_time: "14:00" }, { weekday: 1, start_time: "12:00", end_time: "16:00" }] })).body.error).toBe("validation.overlappingRules");
     expect((await json(admin, "put", "/api/admin/availability", { rules: [] })).body.rules).toEqual([]);
     expect((await request(ctx.app).get("/api/availability?sku=svc-audit")).body.days.flatMap((d: any) => d.slots)).toEqual([]);

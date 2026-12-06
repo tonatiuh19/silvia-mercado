@@ -23,7 +23,8 @@ import { Resend } from "resend";
 import Stripe from "stripe";
 import sanitizeHtml from "sanitize-html";
 import sharp from "sharp";
-import { put as blobPut } from "@vercel/blob";
+import { get as blobGet, head as blobHead, put as blobPut } from "@vercel/blob";
+import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import type {
   Actor,
   BlogRevision,
@@ -45,7 +46,21 @@ import type {
   BlogCta,
   BlogPost,
   BlogPostSummary,
+  BlogPreviewLink,
+  Ebook,
+  EbookInput,
+  EbookReader,
+  EbookUploadTicket,
+  MyEbook,
+  ReaderSession,
+  BlogPreviewResponse,
   BlogStatus,
+  BlockInput,
+  BlockKind,
+  BlockPreview,
+  CalendarEvent,
+  CalendarEventType,
+  CalendarResponse,
   Booking,
   BookingStatus,
   CheckoutRequest,
@@ -325,6 +340,56 @@ export function isValidTime(t: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d(:00)?$/.test(t);
 }
 
+const BLOCK_KIND_LIST: readonly BlockKind[] = ["vacation", "personal", "event", "training", "health", "other"];
+const MAX_BLOCK_OCCURRENCES = 400;
+
+/**
+ * Block form (CDMX wall time) → one row per occurrence. All-day blocks run midnight→midnight
+ * (end date inclusive); weekly repeats copy the first occurrence onto each chosen weekday until `until`.
+ * Occurrences already over are skipped. Returns an i18n error key when the input is invalid.
+ */
+export function expandBlockInput(raw: unknown, now: Date, opts: { allowRepeat: boolean; seriesId?: string | null } = { allowRepeat: true }): NewBlock[] | string {
+  const b = (raw ?? {}) as Partial<BlockInput>;
+  const kind = BLOCK_KIND_LIST.includes(b.kind as BlockKind) ? (b.kind as BlockKind) : null;
+  if (!kind) return "validation.blockKind";
+  const all_day = b.all_day === true;
+  const startDate = String(b.start_date || "");
+  const endDate = String(b.end_date || "");
+  if (!isRealDate(startDate) || !isRealDate(endDate) || endDate < startDate) return "validation.invalidRange";
+  const startTime = all_day ? "00:00" : String(b.start_time || "").slice(0, 5);
+  const endTime = all_day ? "00:00" : String(b.end_time || "").slice(0, 5);
+  if (!all_day && (!isValidTime(startTime) || !isValidTime(endTime))) return "validation.invalidRange";
+  const dayOffset = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86400_000);
+  if (dayOffset > 366) return "validation.blockTooLong";
+  const occurrence = (date: string) => {
+    const start = zonedToUtc(date, startTime);
+    const end = zonedToUtc(addDaysToDate(date, dayOffset + (all_day ? 1 : 0)), endTime);
+    return { start, end };
+  };
+  const first = occurrence(startDate);
+  if (first.end <= first.start) return "validation.invalidRange";
+  const reason = clampText(b.reason, 160) || null;
+  let dates = [startDate];
+  let series_id = opts.seriesId ?? null;
+  if (b.repeat && opts.allowRepeat) {
+    const weekdays = Array.isArray(b.repeat.weekdays) ? [...new Set(b.repeat.weekdays.map(Number))] : [];
+    const until = String(b.repeat.until || "");
+    if (!weekdays.length || weekdays.some((w) => !Number.isInteger(w) || w < 0 || w > 6)) return "validation.blockRepeat";
+    if (!isRealDate(until) || until < startDate || until > addDaysToDate(startDate, 366)) return "validation.blockRepeat";
+    dates = [];
+    for (let d = startDate; d <= until; d = addDaysToDate(d, 1)) if (weekdays.includes(weekdayOf(d))) dates.push(d);
+    if (dates.length > MAX_BLOCK_OCCURRENCES) return "validation.blockRepeat";
+    series_id = crypto.randomUUID();
+  }
+  const rows = dates
+    .map(occurrence)
+    .filter((o) => o.end > now)
+    .map((o) => ({ starts_at: o.start.toISOString(), ends_at: o.end.toISOString(), reason, kind, all_day, series_id }));
+  if (!rows.length) return "validation.blockInPast";
+  if (rows.length === 1 && b.repeat && opts.allowRepeat) rows[0].series_id = null;
+  return rows;
+}
+
 export function validateAvailabilityRules(raw: unknown): AvailabilityRule[] | string {
   if (!Array.isArray(raw)) return "validation.invalidRules";
   const rules: AvailabilityRule[] = [];
@@ -525,20 +590,61 @@ const isSiteUrl = (href: string) => href.startsWith("/") || /^https:\/\/(www\.)?
 /** Images: https only, or a same-site path (never protocol-relative, never data:). */
 const safeImgSrc = (src: string) => /^https:\/\//.test(src) || (src.startsWith("/") && !src.startsWith("//"));
 
+export const CALLOUT_VARIANTS = ["tip", "info", "warning", "important", "example", "takeaways", "learn"] as const;
+
+/**
+ * Instagram / TikTok / Spotify link (or embed URL) → the one embed URL we allow for it; null otherwise.
+ * (Same rules as client/components/editor/extensions.ts embedSrcFrom.)
+ */
+export function embedSrc(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(String(raw || "").trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:") return null;
+  const host = u.hostname.replace(/^www\./, "");
+  const p = u.pathname;
+  if (host === "instagram.com") {
+    const m = /^\/(p|reel|tv)\/([\w-]{5,40})/.exec(p);
+    return m ? `https://www.instagram.com/${m[1] === "tv" ? "p" : m[1]}/${m[2]}/embed` : null;
+  }
+  if (host === "tiktok.com") {
+    const m = /\/(?:video|embed\/v2|embed)\/(\d{8,25})/.exec(p);
+    return m ? `https://www.tiktok.com/embed/v2/${m[1]}` : null;
+  }
+  if (host === "open.spotify.com") {
+    const m = /^\/(?:embed\/)?(?:intl-[a-z-]+\/)?(episode|show|track|playlist|album)\/([A-Za-z0-9]{10,40})/.exec(p);
+    return m ? `https://open.spotify.com/embed/${m[1]}/${m[2]}` : null;
+  }
+  return null;
+}
+
 const RICH_HTML: sanitizeHtml.IOptions = {
-  allowedTags: ["p", "br", "hr", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "mark", "code", "a", "ul", "ol", "li", "blockquote", "figure", "figcaption", "img", "table", "thead", "tbody", "tr", "th", "td", "iframe", "aside"],
+  allowedTags: ["p", "br", "hr", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "mark", "code", "a", "ul", "ol", "li", "blockquote", "figure", "figcaption", "img", "table", "thead", "tbody", "tr", "th", "td", "iframe", "aside", "details", "summary", "div"],
   allowedAttributes: {
     a: ["href", "target", "rel"],
     img: ["src", "srcset", "sizes", "alt", "width", "height", "loading", "decoding"],
     iframe: ["src", "title", "allowfullscreen", "loading", "allow", "width", "height"],
     th: ["colspan", "rowspan", "scope"],
     td: ["colspan", "rowspan"],
-    aside: ["class", "data-callout"],
+    aside: ["class", "data-callout", "data-sku"],
+    ol: ["class"],
+    div: ["class"],
+    details: ["class"],
+    p: ["class"],
   },
-  allowedClasses: { aside: ["callout", "callout-tip", "callout-warning", "callout-info"] },
+  allowedClasses: {
+    aside: ["callout", ...CALLOUT_VARIANTS.map((v) => `callout-${v}`), "product-card"],
+    ol: ["steps"],
+    div: ["cols", "col", "gallery", "toggle-body", "faq-a"],
+    details: ["faq", "toggle"],
+    p: ["cta-button"],
+  },
   allowedSchemes: ["https", "http", "mailto"],
   allowedSchemesByTag: { img: ["https"], iframe: ["https"] },
-  allowedIframeHostnames: ["www.youtube-nocookie.com"],
+  allowedIframeHostnames: ["www.youtube-nocookie.com", "www.instagram.com", "www.tiktok.com", "open.spotify.com"],
   allowProtocolRelative: false,
   transformTags: {
     b: "strong",
@@ -550,8 +656,17 @@ const RICH_HTML: sanitizeHtml.IOptions = {
     },
     iframe: (_tag, attribs) => {
       const id = youtubeId(String(attribs.src || ""));
-      const attrs: Record<string, string> = id ? { src: `https://www.youtube-nocookie.com/embed/${id}`, title: String(attribs.title || "Video de YouTube").slice(0, 120), loading: "lazy", allowfullscreen: "", allow: "accelerometer; encrypted-media; gyroscope; picture-in-picture" } : {};
+      if (id) return { tagName: "iframe", attribs: { src: `https://www.youtube-nocookie.com/embed/${id}`, title: String(attribs.title || "Video de YouTube").slice(0, 120), loading: "lazy", allowfullscreen: "", allow: "accelerometer; encrypted-media; gyroscope; picture-in-picture" } };
+      const src = embedSrc(String(attribs.src || ""));
+      const attrs: Record<string, string> = src ? { src, title: String(attribs.title || "Contenido incrustado").slice(0, 120), loading: "lazy", allowfullscreen: "", allow: "encrypted-media; clipboard-write; picture-in-picture" } : {};
       return { tagName: "iframe", attribs: attrs };
+    },
+    aside: (_tag, attribs) => {
+      const out: Record<string, string> = {};
+      if (attribs.class) out.class = attribs.class;
+      if (attribs["data-callout"] && (CALLOUT_VARIANTS as readonly string[]).includes(attribs["data-callout"])) out["data-callout"] = attribs["data-callout"];
+      if (attribs["data-sku"] && /^[a-z0-9-]{2,40}$/.test(attribs["data-sku"])) out["data-sku"] = attribs["data-sku"];
+      return { tagName: "aside", attribs: out };
     },
     img: (_tag, attribs) => {
       const src = String(attribs.src || "");
@@ -563,8 +678,29 @@ const RICH_HTML: sanitizeHtml.IOptions = {
     },
   },
   // Drop media that lost their source, and empty wrappers left behind.
-  exclusiveFilter: (frame) => (frame.tag === "iframe" && !frame.attribs.src) || (frame.tag === "img" && !frame.attribs.src) || (frame.tag === "a" && !frame.attribs.href && !frame.text.trim()),
+  exclusiveFilter: (frame) => (frame.tag === "iframe" && !frame.attribs.src) || (frame.tag === "aside" && /product-card/.test(frame.attribs.class || "") && !frame.attribs["data-sku"]) || (frame.tag === "img" && !frame.attribs.src) || (frame.tag === "a" && !frame.attribs.href && !frame.text.trim()),
 };
+
+/** What the editor keeps (never served to readers): the article plus internal notes on text. */
+const EDITOR_HTML: sanitizeHtml.IOptions = {
+  ...RICH_HTML,
+  allowedTags: [...(RICH_HTML.allowedTags as string[]), "span"],
+  allowedAttributes: { ...(RICH_HTML.allowedAttributes as Record<string, string[]>), span: ["class", "data-note", "data-note-id", "data-note-by"] },
+  allowedClasses: { ...(RICH_HTML.allowedClasses as Record<string, string[]>), span: ["note"] },
+};
+
+/** Editor HTML only when it carries notes (otherwise the public HTML is enough). */
+export function editorHtmlWithNotes(raw: string): string | null {
+  const s = String(raw || "");
+  return /data-note=/.test(s) ? sanitizeHtml(s.slice(0, 400_000), EDITOR_HTML) : null;
+}
+
+/** FAQ blocks → question / answer pairs (FAQPage structured data). */
+export function faqFromHtml(html: string): Array<{ q: string; a: string }> {
+  return [...String(html || "").matchAll(/<details class="faq"><summary>([\s\S]*?)<\/summary><div class="faq-a">([\s\S]*?)<\/div><\/details>/g)]
+    .map((m) => ({ q: htmlToText(m[1]), a: htmlToText(m[2]) }))
+    .filter((x) => x.q && x.a);
+}
 
 /** Text only (entities decoded): for word counts, search, descriptions. */
 export function htmlToText(html: string): string {
@@ -613,6 +749,8 @@ export type BlogWrite = {
   title: string;
   excerpt: string;
   body_html: string;
+  /** Editor copy with internal notes (null when there are none). Never public. */
+  body_editor: string | null;
   category: BlogCategory;
   cover_url: string | null;
   cover_alt: string | null;
@@ -641,6 +779,7 @@ export function validateBlogPost(raw: any, now = new Date()): Valid<BlogWrite> {
     title,
     excerpt: clampText(raw?.excerpt, 400),
     body_html: body.html,
+    body_editor: editorHtmlWithNotes(String(raw?.body_html ?? "")),
     category: raw?.category as BlogCategory,
     cover_url: opt(raw?.cover_url, 500),
     cover_alt: opt(raw?.cover_alt, 200),
@@ -980,7 +1119,7 @@ export function tplNurture(step: number, opts: { firstName: string | null; unsub
   return { subject: s.subject, html };
 }
 
-export function tplOrderConfirmation(opts: { order: Order; downloadLinks: Array<{ format: DownloadFormat; url: string }>; manageUrl: string | null; meetingUrl: string | null }): { subject: string; html: string } {
+export function tplOrderConfirmation(opts: { order: Order; downloadLinks: Array<{ format: DownloadFormat; url: string }>; readLinks?: Array<{ title: string; url: string }>; manageUrl: string | null; meetingUrl: string | null }): { subject: string; html: string } {
   const o = opts.order;
   const subject = `Confirmación de tu compra ${o.order_number}`;
   const items = o.items.map((i) => `${escapeHtml(i.name)} · ${formatMXN(i.unit_price_cents * i.quantity)}`).join("<br/>");
@@ -993,7 +1132,10 @@ export function tplOrderConfirmation(opts: { order: Order; downloadLinks: Array<
   if (o.booking) rows.push(["Tu sesión", escapeHtml(formatWhenEs(o.booking.starts_at))]);
   if (o.shipping) rows.push(["Envío a", escapeHtml(`${o.shipping.street} ${o.shipping.ext_number}${o.shipping.int_number ? ` int. ${o.shipping.int_number}` : ""}, ${o.shipping.neighborhood}, ${o.shipping.city}, ${o.shipping.state}, CP ${o.shipping.postal_code}`)]);
   if (o.needs_invoice && o.invoice) rows.push(["Factura", `RFC ${escapeHtml(o.invoice.rfc)} (te la enviamos por correo)`]);
-  const downloads = opts.downloadLinks.length
+  const reads = opts.readLinks ?? [];
+  const downloads = reads.length
+    ? `${p(reads.length > 1 ? "<strong>Tus libros digitales</strong> ya están listos. Léelos en línea, desde cualquier dispositivo:" : `<strong>${escapeHtml(reads[0].title)}</strong> ya está listo. Léelo en línea, desde cualquier dispositivo:`)}${reads.map((r) => emailButton(r.url, reads.length > 1 ? `Leer ${r.title}` : "Leer mi libro")).join("")}${small(`El botón te abre el libro directo (funciona una vez, ${LOGIN_LINK_DAYS} días). Después lo encuentras siempre en <a href="${APP_URL}/cuenta/libros" style="color:${BRAND_NAVY};">Mi cuenta → Mis libros</a>, entrando con tu correo. Tu libro es personal: puedes leerlo en hasta ${EBOOK_MAX_DEVICES} dispositivos.`)}`
+    : opts.downloadLinks.length
     ? `${p("<strong>Tu libro digital</strong> ya está listo:")}${opts.downloadLinks.map((d) => emailButton(d.url, `Descargar ${d.format.toUpperCase()}`)).join("")}${small(`Los enlaces funcionan ${DOWNLOAD_TTL_DAYS} días. También puedes descargarlo cuando quieras desde <a href="${APP_URL}/cuenta/pedidos" style="color:${BRAND_NAVY};">tu cuenta</a>.`)}`
     : o.downloads.length
       ? p("Tu libro digital estará disponible en tu cuenta muy pronto. Te avisaremos por correo.")
@@ -1006,6 +1148,16 @@ export function tplOrderConfirmation(opts: { order: Order; downloadLinks: Array<
     title: subject,
     preheader: `Gracias por tu compra. Pedido ${o.order_number}.`,
     bodyHtml: `${h1("¡Gracias por tu compra!")}${p(hola(o.contact_name))}${p("Recibí tu pago. Estos son los detalles:")}${detailTable(rows)}${downloads}${session}${shipping}`,
+  });
+  return { subject, html };
+}
+
+export function tplBookGranted(opts: { name: string | null; title: string; url: string }): { subject: string; html: string } {
+  const subject = `Tu libro digital: ${opts.title}`;
+  const html = emailLayout({
+    title: subject,
+    preheader: `Ya puedes leer ${opts.title} en línea.`,
+    bodyHtml: `${h1("Tu libro ya está listo")}${p(hola(opts.name ?? ""))}${p(`Te di acceso a <strong>${escapeHtml(opts.title)}</strong>. Léelo en línea, desde cualquier dispositivo:`)}${emailButton(opts.url, "Leer mi libro")}${small(`El botón funciona una vez (${LOGIN_LINK_DAYS} días). Después lo encuentras siempre en <a href="${APP_URL}/cuenta/libros" style="color:${BRAND_NAVY};">Mi cuenta → Mis libros</a>.`)}`,
   });
   return { subject, html };
 }
@@ -1136,6 +1288,13 @@ export type BookingRow = {
   created_at: string;
 };
 
+export type NewBlock = Omit<AvailabilityBlock, "id">;
+
+export type EbookRow = { id: number; slug: string; title: string; subtitle: string | null; cover_url: string | null; file_path: string | null; bytes: number; pages: number | null; allow_download: boolean; active: boolean; product_ids: number[]; created_at: string; updated_at: string };
+export type EbookWrite = Pick<EbookRow, "slug" | "title" | "subtitle" | "cover_url" | "file_path" | "bytes" | "pages" | "allow_download" | "active">;
+export type EbookAccessRow = { id: number; ebook_id: number; user_id: number; order_id: number | null; source: "purchase" | "grant"; revoked_at: string | null; last_page: number; last_read_at: string | null; created_at: string };
+export type EbookReaderRow = EbookAccessRow & { email: string; first_name: string | null; last_name: string | null; order_number: string | null; devices: number };
+
 export type NewBooking = Pick<BookingRow, "user_id" | "product_id" | "order_id" | "starts_at" | "ends_at" | "status" | "goal" | "manage_token_hash" | "hold_expires_at">;
 
 export type OrderRow = {
@@ -1225,9 +1384,42 @@ export interface Repo {
   // availability
   getAvailabilityRules(): Promise<AvailabilityRule[]>;
   replaceAvailabilityRules(rules: AvailabilityRule[]): Promise<void>;
+  // ── Digital books ──
+  listEbooks(): Promise<EbookRow[]>;
+  getEbook(id: number): Promise<EbookRow | null>;
+  getEbookBySlug(slug: string): Promise<EbookRow | null>;
+  createEbook(e: EbookWrite): Promise<number>;
+  updateEbook(id: number, e: EbookWrite): Promise<void>;
+  setEbookProducts(id: number, productIds: number[]): Promise<void>;
+  ebookIdsForProducts(productIds: number[]): Promise<number[]>;
+  /** Insert or re-activate (un-revoke) access; returns the access id. */
+  grantEbookAccess(a: { ebook_id: number; user_id: number; order_id: number | null; source: "purchase" | "grant" }): Promise<number>;
+  getEbookAccess(ebookId: number, userId: number): Promise<EbookAccessRow | null>;
+  listUserEbookAccess(userId: number): Promise<EbookAccessRow[]>;
+  listEbookReaders(ebookId: number): Promise<EbookReaderRow[]>;
+  countEbookReaders(): Promise<Map<number, number>>;
+  setEbookAccessRevoked(accessId: number, revoked: boolean): Promise<void>;
+  resetEbookDevices(accessId: number): Promise<void>;
+  /** Registers / refreshes a device; false when it's a new device over the limit. */
+  touchEbookDevice(accessId: number, deviceHash: string, label: string | null, max: number): Promise<boolean>;
+  saveReadingProgress(accessId: number, page: number, atIso: string): Promise<void>;
+  /** Paid orders that include any of these products (to unlock a book for past buyers). */
+  paidOrdersWithProducts(productIds: number[]): Promise<Array<{ order_id: number; user_id: number }>>;
+  createLoginLink(l: { user_id: number; token_hash: string; redirect: string; expires_at: string }): Promise<void>;
+  /** Single use: returns the link once (unused, unexpired), never again. */
+  consumeLoginLink(tokenHash: string, nowIso: string): Promise<{ user_id: number; redirect: string } | null>;
   listBlocks(fromIso: string, toIso: string): Promise<AvailabilityBlock[]>;
-  createBlock(b: { starts_at: string; ends_at: string; reason: string | null }): Promise<number>;
+  getBlock(id: number): Promise<AvailabilityBlock | null>;
+  /** One row per occurrence (repeats share series_id); returns the new ids. */
+  createBlocks(rows: NewBlock[], createdBy: number | null): Promise<number[]>;
+  updateBlock(id: number, b: NewBlock): Promise<void>;
   deleteBlock(id: number): Promise<void>;
+  /** Deletes the series' occurrences starting at or after `fromIso`; returns how many. */
+  deleteBlockSeries(seriesId: string, fromIso: string): Promise<number>;
+  /** Orders paid inside [from, to) (for the calendar). */
+  listOrdersPaidBetween(fromIso: string, toIso: string, limit: number): Promise<OrderRow[]>;
+  /** Published or scheduled posts whose (publish|schedule) time falls inside [from, to). */
+  listBlogCalendar(fromIso: string, toIso: string): Promise<Array<{ id: number; slug: string; title: string; status: BlogStatus; at: string }>>;
   listBusyRanges(fromIso: string, toIso: string, nowIso: string, excludeBookingId?: number): Promise<Range[]>;
   // bookings (create / reschedule serialize on a lock so two clients can't take the same slot)
   createBookingIfFree(b: NewBooking, nowIso: string): Promise<number | null>;
@@ -1293,6 +1485,10 @@ export interface Repo {
   recordSlugChange(oldSlug: string, newSlug: string, postId: number): Promise<void>;
   getSlugRedirect(slug: string): Promise<number | null>;
   publishDueBlogPosts(nowIso: string): Promise<number>;
+  /** One preview per post (updated in place, so a shared link keeps showing the latest version); new posts get their own. */
+  saveBlogPreview(p: { post_id: number | null; payload: string; created_by: number | null; expires_at: string }): Promise<number>;
+  getBlogPreview(id: number): Promise<{ id: number; post_id: number | null; payload: string; expires_at: string } | null>;
+  purgeBlogPreviews(nowIso: string): Promise<number>;
   getMediaBySha(sha: string): Promise<MediaRow | null>;
   getMedia(id: number): Promise<MediaRow | null>;
   createMedia(m: Omit<MediaRow, "id" | "created_at">, createdBy: number | null): Promise<MediaRow>;
@@ -1391,6 +1587,21 @@ function mapProduct(r: RowDataPacket): Product {
 
 const BOOKING_SELECT = `SELECT b.*, p.name AS product_name, TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) AS customer_name, u.email AS customer_email, u.phone AS customer_phone
   FROM bookings b JOIN products p ON p.id = b.product_id JOIN users u ON u.id = b.user_id`;
+
+function mapEbook(r: RowDataPacket): EbookRow {
+  return {
+    id: Number(r.id), slug: r.slug, title: r.title, subtitle: r.subtitle ?? null, cover_url: r.cover_url ?? null, file_path: r.file_path ?? null, bytes: Number(r.bytes ?? 0), pages: r.pages == null ? null : Number(r.pages),
+    allow_download: Boolean(Number(r.allow_download)), active: Boolean(Number(r.active)), product_ids: r.product_ids ? String(r.product_ids).split(",").map(Number).sort((a, b) => a - b) : [],
+    created_at: toIso(r.created_at)!, updated_at: toIso(r.updated_at)!,
+  };
+}
+function mapEbookAccess(r: RowDataPacket): EbookAccessRow {
+  return { id: Number(r.id), ebook_id: Number(r.ebook_id), user_id: Number(r.user_id), order_id: r.order_id == null ? null : Number(r.order_id), source: r.source, revoked_at: toIso(r.revoked_at), last_page: Number(r.last_page ?? 1), last_read_at: toIso(r.last_read_at), created_at: toIso(r.created_at)! };
+}
+
+function mapBlock(r: RowDataPacket): AvailabilityBlock {
+  return { id: Number(r.id), starts_at: toIso(r.starts_at)!, ends_at: toIso(r.ends_at)!, reason: r.reason ?? null, kind: (r.kind ?? "other") as BlockKind, all_day: Boolean(Number(r.all_day ?? 0)), series_id: r.series_id ?? null };
+}
 
 function mapBooking(r: RowDataPacket): BookingRow {
   return {
@@ -1505,6 +1716,7 @@ export type BlogPostRow = {
   excerpt: string;
   body_md: string;
   body_html: string | null;
+  body_editor?: string | null;
   category: BlogCategory;
   cover_url: string | null;
   cover_alt: string | null;
@@ -1521,7 +1733,7 @@ export type BlogPostRow = {
   reading_minutes: number;
   tags: BlogTag[];
 };
-export type BlogSummaryRow = Omit<BlogPostRow, "body_md" | "body_html">;
+export type BlogSummaryRow = Omit<BlogPostRow, "body_md" | "body_html" | "body_editor">;
 export type MediaRow = { id: number; sha: string; base_url: string; variants: Array<{ w: number; url: string }>; og_url: string | null; width: number; height: number; bytes: number; alt: string | null; created_at: string };
 export type BlogRevisionRow = { id: number; post_id: number; snapshot: Record<string, unknown>; admin_id: number | null; admin_name: string | null; created_at: string };
 
@@ -1533,6 +1745,7 @@ function mapBlog(r: RowDataPacket): BlogPostRow {
     excerpt: r.excerpt,
     body_md: r.body_md ?? "",
     body_html: r.body_html ?? null,
+    ...(r.body_editor !== undefined ? { body_editor: r.body_editor ?? null } : {}),
     category: r.category,
     cover_url: r.cover_url ?? null,
     cover_alt: r.cover_alt ?? null,
@@ -1999,15 +2212,161 @@ export function createSqlRepo(pool: Pool): Repo {
         conn.release();
       }
     },
-    async listBlocks(fromIso, toIsoArg) {
-      const rows = await q<RowDataPacket[]>(`SELECT * FROM availability_blocks WHERE ends_at > ? AND starts_at < ? ORDER BY starts_at`, [toSqlDate(fromIso), toSqlDate(toIsoArg)]);
-      return rows.map((r) => ({ id: Number(r.id), starts_at: toIso(r.starts_at)!, ends_at: toIso(r.ends_at)!, reason: r.reason }));
+    async listEbooks() {
+      const rows = await q<RowDataPacket[]>(`SELECT e.*, (SELECT GROUP_CONCAT(product_id) FROM ebook_products ep WHERE ep.ebook_id = e.id) AS product_ids FROM ebooks e ORDER BY e.title, e.id`);
+      return rows.map(mapEbook);
     },
-    async createBlock(b) {
-      return (await exec(`INSERT INTO availability_blocks (starts_at, ends_at, reason) VALUES (?, ?, ?)`, [toSqlDate(b.starts_at), toSqlDate(b.ends_at), b.reason])).insertId;
+    async getEbook(id) {
+      const rows = await q<RowDataPacket[]>(`SELECT e.*, (SELECT GROUP_CONCAT(product_id) FROM ebook_products ep WHERE ep.ebook_id = e.id) AS product_ids FROM ebooks e WHERE e.id = ?`, [id]);
+      return rows[0] ? mapEbook(rows[0]) : null;
+    },
+    async getEbookBySlug(slug) {
+      const rows = await q<RowDataPacket[]>(`SELECT e.*, (SELECT GROUP_CONCAT(product_id) FROM ebook_products ep WHERE ep.ebook_id = e.id) AS product_ids FROM ebooks e WHERE e.slug = ?`, [slug]);
+      return rows[0] ? mapEbook(rows[0]) : null;
+    },
+    async createEbook(e) {
+      return (await exec(`INSERT INTO ebooks (slug, title, subtitle, cover_url, file_path, bytes, pages, allow_download, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [e.slug, e.title, e.subtitle, e.cover_url, e.file_path, e.bytes, e.pages, e.allow_download ? 1 : 0, e.active ? 1 : 0])).insertId;
+    },
+    async updateEbook(id, e) {
+      await exec(`UPDATE ebooks SET slug = ?, title = ?, subtitle = ?, cover_url = ?, file_path = ?, bytes = ?, pages = ?, allow_download = ?, active = ? WHERE id = ?`, [e.slug, e.title, e.subtitle, e.cover_url, e.file_path, e.bytes, e.pages, e.allow_download ? 1 : 0, e.active ? 1 : 0, id]);
+    },
+    async setEbookProducts(id, productIds) {
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        await conn.execute(`DELETE FROM ebook_products WHERE ebook_id = ?`, [id]);
+        for (const pid of productIds) await conn.execute(`INSERT INTO ebook_products (ebook_id, product_id) VALUES (?, ?)`, [id, pid]);
+        await conn.commit();
+      } catch (e) {
+        await conn.rollback().catch(() => undefined);
+        throw e;
+      } finally {
+        conn.release();
+      }
+    },
+    async ebookIdsForProducts(productIds) {
+      if (!productIds.length) return [];
+      const rows = await q<RowDataPacket[]>(`SELECT DISTINCT ep.ebook_id FROM ebook_products ep JOIN ebooks e ON e.id = ep.ebook_id WHERE e.active = 1 AND ep.product_id IN (?) ORDER BY ep.ebook_id`, [productIds]);
+      return rows.map((r) => Number(r.ebook_id));
+    },
+    async grantEbookAccess(a) {
+      await exec(
+        `INSERT INTO ebook_access (ebook_id, user_id, order_id, source) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE revoked_at = NULL, order_id = COALESCE(order_id, VALUES(order_id))`,
+        [a.ebook_id, a.user_id, a.order_id, a.source],
+      );
+      const rows = await q<RowDataPacket[]>(`SELECT id FROM ebook_access WHERE ebook_id = ? AND user_id = ?`, [a.ebook_id, a.user_id]);
+      return Number(rows[0].id);
+    },
+    async getEbookAccess(ebookId, userId) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM ebook_access WHERE ebook_id = ? AND user_id = ?`, [ebookId, userId]);
+      return rows[0] ? mapEbookAccess(rows[0]) : null;
+    },
+    async listUserEbookAccess(userId) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM ebook_access WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at, id`, [userId]);
+      return rows.map(mapEbookAccess);
+    },
+    async listEbookReaders(ebookId) {
+      const rows = await q<RowDataPacket[]>(
+        `SELECT a.*, u.email, u.first_name, u.last_name, o.order_number, (SELECT COUNT(*) FROM ebook_devices d WHERE d.access_id = a.id) AS devices
+           FROM ebook_access a JOIN users u ON u.id = a.user_id LEFT JOIN orders o ON o.id = a.order_id
+          WHERE a.ebook_id = ? ORDER BY a.created_at DESC, a.id DESC LIMIT 2000`,
+        [ebookId],
+      );
+      return rows.map((r) => ({ ...mapEbookAccess(r), email: r.email, first_name: r.first_name ?? null, last_name: r.last_name ?? null, order_number: r.order_number ?? null, devices: Number(r.devices) }));
+    },
+    async countEbookReaders() {
+      const rows = await q<RowDataPacket[]>(`SELECT ebook_id, COUNT(*) AS n FROM ebook_access WHERE revoked_at IS NULL GROUP BY ebook_id`);
+      return new Map(rows.map((r) => [Number(r.ebook_id), Number(r.n)]));
+    },
+    async setEbookAccessRevoked(accessId, revoked) {
+      await exec(`UPDATE ebook_access SET revoked_at = ${revoked ? "UTC_TIMESTAMP()" : "NULL"} WHERE id = ?`, [accessId]);
+    },
+    async resetEbookDevices(accessId) {
+      await exec(`DELETE FROM ebook_devices WHERE access_id = ?`, [accessId]);
+    },
+    async touchEbookDevice(accessId, deviceHash, label, max) {
+      const known = await q<RowDataPacket[]>(`SELECT id FROM ebook_devices WHERE access_id = ? AND device_hash = ?`, [accessId, deviceHash]);
+      if (known[0]) {
+        await exec(`UPDATE ebook_devices SET last_seen_at = UTC_TIMESTAMP() WHERE id = ?`, [known[0].id]);
+        return true;
+      }
+      const count = await q<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM ebook_devices WHERE access_id = ?`, [accessId]);
+      if (Number(count[0].n) >= max) return false;
+      await exec(`INSERT IGNORE INTO ebook_devices (access_id, device_hash, label) VALUES (?, ?, ?)`, [accessId, deviceHash, label]);
+      return true;
+    },
+    async saveReadingProgress(accessId, page, atIso) {
+      await exec(`UPDATE ebook_access SET last_page = ?, last_read_at = ? WHERE id = ?`, [page, toSqlDate(atIso), accessId]);
+    },
+    async paidOrdersWithProducts(productIds) {
+      if (!productIds.length) return [];
+      const rows = await q<RowDataPacket[]>(
+        `SELECT DISTINCT o.id AS order_id, o.user_id FROM orders o JOIN order_items i ON i.order_id = o.id
+          WHERE o.status IN ('paid','fulfilled','shipped') AND i.product_id IN (?) ORDER BY o.id`,
+        [productIds],
+      );
+      return rows.map((r) => ({ order_id: Number(r.order_id), user_id: Number(r.user_id) }));
+    },
+    async createLoginLink(l) {
+      await exec(`INSERT INTO login_links (user_id, token_hash, redirect, expires_at) VALUES (?, ?, ?, ?)`, [l.user_id, l.token_hash, l.redirect, toSqlDate(l.expires_at)]);
+    },
+    async consumeLoginLink(tokenHash, nowIso) {
+      const rows = await q<RowDataPacket[]>(`SELECT id, user_id, redirect FROM login_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`, [tokenHash, toSqlDate(nowIso)]);
+      if (!rows[0]) return null;
+      const r = await exec(`UPDATE login_links SET used_at = ? WHERE id = ? AND used_at IS NULL`, [toSqlDate(nowIso), rows[0].id]);
+      return r.affectedRows ? { user_id: Number(rows[0].user_id), redirect: String(rows[0].redirect) } : null;
+    },
+    async listBlocks(fromIso, toIsoArg) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM availability_blocks WHERE ends_at > ? AND starts_at < ? ORDER BY starts_at, id`, [toSqlDate(fromIso), toSqlDate(toIsoArg)]);
+      return rows.map(mapBlock);
+    },
+    async getBlock(id) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM availability_blocks WHERE id = ?`, [id]);
+      return rows[0] ? mapBlock(rows[0]) : null;
+    },
+    async createBlocks(list, createdBy) {
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const ids: number[] = [];
+        for (const b of list) {
+          const [r] = await conn.execute<ResultSetHeader>(
+            `INSERT INTO availability_blocks (starts_at, ends_at, reason, kind, all_day, series_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [toSqlDate(b.starts_at), toSqlDate(b.ends_at), b.reason, b.kind, b.all_day ? 1 : 0, b.series_id, createdBy],
+          );
+          ids.push(r.insertId);
+        }
+        await conn.commit();
+        return ids;
+      } catch (e) {
+        await conn.rollback().catch(() => undefined);
+        throw e;
+      } finally {
+        conn.release();
+      }
+    },
+    async updateBlock(id, b) {
+      await exec(`UPDATE availability_blocks SET starts_at = ?, ends_at = ?, reason = ?, kind = ?, all_day = ?, series_id = ? WHERE id = ?`, [toSqlDate(b.starts_at), toSqlDate(b.ends_at), b.reason, b.kind, b.all_day ? 1 : 0, b.series_id, id]);
     },
     async deleteBlock(id) {
       await exec(`DELETE FROM availability_blocks WHERE id = ?`, [id]);
+    },
+    async deleteBlockSeries(seriesId, fromIso) {
+      return (await exec(`DELETE FROM availability_blocks WHERE series_id = ? AND starts_at >= ?`, [seriesId, toSqlDate(fromIso)])).affectedRows;
+    },
+    async listOrdersPaidBetween(fromIso, toIsoArg, limit) {
+      const rows = await q<RowDataPacket[]>(`SELECT * FROM orders WHERE paid_at >= ? AND paid_at < ? ORDER BY paid_at, id LIMIT ?`, [toSqlDate(fromIso), toSqlDate(toIsoArg), limit]);
+      return rows.map(mapOrder);
+    },
+    async listBlogCalendar(fromIso, toIsoArg) {
+      const rows = await q<RowDataPacket[]>(
+        `SELECT id, slug, title, status, COALESCE(published_at, scheduled_at) AS at FROM blog_posts
+          WHERE (status = 'published' AND published_at >= ? AND published_at < ?) OR (status = 'scheduled' AND scheduled_at >= ? AND scheduled_at < ?)
+          ORDER BY at, id LIMIT 500`,
+        [toSqlDate(fromIso), toSqlDate(toIsoArg), toSqlDate(fromIso), toSqlDate(toIsoArg)],
+      );
+      return rows.map((r) => ({ id: Number(r.id), slug: r.slug, title: r.title, status: r.status as BlogStatus, at: toIso(r.at)! }));
     },
     async listBusyRanges(fromIso, toIsoArg, nowIso, excludeBookingId) {
       const rows = await q<RowDataPacket[]>(`SELECT starts_at, ends_at FROM bookings WHERE ${BUSY_WHERE}${excludeBookingId ? " AND id <> ?" : ""}`, [toSqlDate(nowIso), toSqlDate(toIsoArg), toSqlDate(fromIso), ...(excludeBookingId ? [excludeBookingId] : [])]);
@@ -2283,9 +2642,9 @@ export function createSqlRepo(pool: Pool): Repo {
     async createBlogPost(p) {
       const id = (
         await exec(
-          `INSERT INTO blog_posts (slug, title, excerpt, body_md, body_html, category, cover_url, cover_alt, cover_media_id, cta, status, published_at, scheduled_at, seo_title, seo_description, focus_keyword, word_count, reading_minutes)
-           VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [p.slug, p.title, p.excerpt, p.body_html, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, toSqlDate(p.published_at), toSqlDate(p.scheduled_at), p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes],
+          `INSERT INTO blog_posts (slug, title, excerpt, body_md, body_html, body_editor, category, cover_url, cover_alt, cover_media_id, cta, status, published_at, scheduled_at, seo_title, seo_description, focus_keyword, word_count, reading_minutes)
+           VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [p.slug, p.title, p.excerpt, p.body_html, p.body_editor ?? null, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, toSqlDate(p.published_at), toSqlDate(p.scheduled_at), p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes],
         )
       ).insertId;
       await setPostTags(id, p.tags);
@@ -2293,8 +2652,8 @@ export function createSqlRepo(pool: Pool): Repo {
     },
     async updateBlogPost(id, p) {
       const r = await exec(
-        `UPDATE blog_posts SET slug = ?, title = ?, excerpt = ?, body_html = ?, category = ?, cover_url = ?, cover_alt = ?, cover_media_id = ?, cta = ?, status = ?, published_at = ?, scheduled_at = ?, seo_title = ?, seo_description = ?, focus_keyword = ?, word_count = ?, reading_minutes = ? WHERE id = ?`,
-        [p.slug, p.title, p.excerpt, p.body_html, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, toSqlDate(p.published_at), toSqlDate(p.scheduled_at), p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes, id],
+        `UPDATE blog_posts SET slug = ?, title = ?, excerpt = ?, body_html = ?, body_editor = ?, category = ?, cover_url = ?, cover_alt = ?, cover_media_id = ?, cta = ?, status = ?, published_at = ?, scheduled_at = ?, seo_title = ?, seo_description = ?, focus_keyword = ?, word_count = ?, reading_minutes = ? WHERE id = ?`,
+        [p.slug, p.title, p.excerpt, p.body_html, p.body_editor ?? null, p.category, p.cover_url, p.cover_alt, p.cover_media_id, p.cta, p.status, toSqlDate(p.published_at), toSqlDate(p.scheduled_at), p.seo_title, p.seo_description, p.focus_keyword, p.word_count, p.reading_minutes, id],
       );
       if (r.affectedRows !== 1) return false;
       await setPostTags(id, p.tags);
@@ -2352,6 +2711,24 @@ export function createSqlRepo(pool: Pool): Repo {
     async getSlugRedirect(slug) {
       const rows = await q<RowDataPacket[]>(`SELECT post_id FROM blog_slug_redirects WHERE old_slug = ? LIMIT 1`, [slug]);
       return rows[0] ? Number(rows[0].post_id) : null;
+    },
+    async saveBlogPreview(p) {
+      if (p.post_id) {
+        const rows = await q<RowDataPacket[]>(`SELECT id FROM blog_previews WHERE post_id = ?`, [p.post_id]);
+        if (rows[0]) {
+          await exec(`UPDATE blog_previews SET payload = ?, created_by = ?, expires_at = ? WHERE id = ?`, [p.payload, p.created_by, toSqlDate(p.expires_at), rows[0].id]);
+          return Number(rows[0].id);
+        }
+      }
+      return (await exec(`INSERT INTO blog_previews (post_id, payload, created_by, expires_at) VALUES (?, ?, ?, ?)`, [p.post_id, p.payload, p.created_by, toSqlDate(p.expires_at)])).insertId;
+    },
+    async getBlogPreview(id) {
+      const rows = await q<RowDataPacket[]>(`SELECT id, post_id, payload, expires_at FROM blog_previews WHERE id = ?`, [id]);
+      const r = rows[0];
+      return r ? { id: Number(r.id), post_id: r.post_id == null ? null : Number(r.post_id), payload: String(r.payload), expires_at: toIso(r.expires_at)! } : null;
+    },
+    async purgeBlogPreviews(nowIso) {
+      return (await exec(`DELETE FROM blog_previews WHERE expires_at < ?`, [toSqlDate(nowIso)])).affectedRows;
     },
     async publishDueBlogPosts(nowIso) {
       return (await exec(`UPDATE blog_posts SET status = 'published', published_at = COALESCE(scheduled_at, ?) WHERE status = 'scheduled' AND scheduled_at <= ?`, [toSqlDate(nowIso), toSqlDate(nowIso)])).affectedRows;
@@ -2735,8 +3112,11 @@ async function orderToDto(o: OrderRow, items?: OrderItem[], booking?: BookingRow
   const its = items ?? (await r.getOrderItems([o.id])).get(o.id) ?? [];
   const bk = booking === undefined ? (await r.listBookings({ order_id: o.id, limit: 1 }))[0] ?? null : booking;
   const products = await Promise.all(its.map((i) => r.getProductBySku(i.sku)));
-  const digital = products.some((p) => p?.includes_digital);
   const paid = ["paid", "fulfilled", "shipped"].includes(o.status);
+  // Products with an online book: read in "Mis libros" (no file downloads for those).
+  const bookIds = paid ? await r.ebookIdsForProducts(products.filter((p): p is Product => Boolean(p)).map((p) => p.id)) : [];
+  const books = (await Promise.all(bookIds.map((id) => r.getEbook(id)))).filter((e): e is EbookRow => Boolean(e?.active && e.file_path));
+  const digital = products.some((p) => p?.includes_digital) && !books.length;
   const settings = await readSettings();
   return {
     id: o.id,
@@ -2765,6 +3145,7 @@ async function orderToDto(o: OrderRow, items?: OrderItem[], booking?: BookingRow
     items: its,
     booking: bk ? toBookingDto(bk) : null,
     downloads: digital && paid ? DIGITAL_FORMATS.map((format) => ({ format, available: Boolean(settings[assetSetting[format]]) })) : [],
+    ebooks: books.map((b) => ({ slug: b.slug, title: b.title })),
     created_at: o.created_at,
   };
 }
@@ -2819,6 +3200,49 @@ async function issueDownloadLinks(orderId: number): Promise<Array<{ format: Down
   return out;
 }
 
+// ── Digital books: access + one-use sign-in links ──
+export const LOGIN_LINK_DAYS = 30;
+
+/** "Leer mi libro" in emails: a one-use link that signs the reader in and opens the book. */
+export async function readerLink(userId: number, slug: string): Promise<string> {
+  const token = randomToken(32);
+  await repo().createLoginLink({ user_id: userId, token_hash: sha256(token), redirect: `/cuenta/libros/${slug}`, expires_at: new Date(Date.now() + LOGIN_LINK_DAYS * 86400_000).toISOString() });
+  return `${APP_URL}/acceso/${token}`;
+}
+
+/** Unlocks the books tied to these products for the buyer (idempotent). */
+export async function grantEbooksForOrder(orderId: number, userId: number, productIds: number[]): Promise<EbookRow[]> {
+  const r = repo();
+  const ids = await r.ebookIdsForProducts(productIds);
+  const out: EbookRow[] = [];
+  for (const id of ids) {
+    const e = await r.getEbook(id);
+    if (!e || !e.active || !e.file_path) continue;
+    await r.grantEbookAccess({ ebook_id: id, user_id: userId, order_id: orderId, source: "purchase" });
+    out.push(e);
+  }
+  return out;
+}
+
+export function ebookDto(e: EbookRow, readers = 0): Ebook {
+  return { id: e.id, slug: e.slug, title: e.title, subtitle: e.subtitle, cover_url: e.cover_url, pages: e.pages, bytes: e.bytes, has_file: Boolean(e.file_path), allow_download: e.allow_download, active: e.active, product_ids: e.product_ids, readers, updated_at: e.updated_at };
+}
+
+/** Admin form → stored fields (the file is checked separately: it must really be in storage). */
+export function validateEbook(raw: any): Valid<Omit<EbookWrite, "file_path" | "bytes"> & { product_ids: number[] }> {
+  const title = clampText(raw?.title, 200);
+  const slug = slugify(raw?.slug || title).slice(0, 120);
+  if (!title || !slug) return { ok: false, error: "validation.titleRequired" };
+  const cover = clampText(raw?.cover_url, 500) || null;
+  if (cover && !/^https:\/\//.test(cover) && !(cover.startsWith("/") && !cover.startsWith("//"))) return { ok: false, error: "validation.url" };
+  const ids = Array.isArray(raw?.product_ids) ? [...new Set(raw.product_ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0))] as number[] : [];
+  const pages = Number(raw?.pages);
+  return {
+    ok: true,
+    value: { title, slug, subtitle: clampText(raw?.subtitle, 300) || null, cover_url: cover, pages: Number.isInteger(pages) && pages > 0 && pages < 100_000 ? pages : null, allow_download: raw?.allow_download === true, active: raw?.active !== false, product_ids: ids },
+  };
+}
+
 /**
  * Stable manage link for a booking: `<id>.<signature>` (HMAC with the server secret). The same link is
  * valid in every email and on the account page; it used to be re-minted (and the old ones killed) each
@@ -2826,6 +3250,18 @@ async function issueDownloadLinks(orderId: number): Promise<Array<{ format: Down
  */
 export function manageToken(bookingId: number): string {
   return `${bookingId}.${crypto.createHmac("sha256", pepper()).update(`booking-manage:${bookingId}`).digest("base64url").slice(0, 32)}`;
+}
+
+/** Private blog preview link: `<previewId>.<signature>` (stable per post, so a shared link keeps working). */
+export function blogPreviewToken(previewId: number): string {
+  return `${previewId}.${crypto.createHmac("sha256", pepper()).update(`blog-preview:${previewId}`).digest("base64url").slice(0, 32)}`;
+}
+export function blogPreviewIdFromToken(token: string): number | null {
+  const m = /^(\d{1,12})\.([A-Za-z0-9_-]{32})$/.exec(token);
+  if (!m) return null;
+  const expected = Buffer.from(blogPreviewToken(Number(m[1])).split(".")[1]);
+  const given = Buffer.from(m[2]);
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given) ? Number(m[1]) : null;
 }
 
 /** Booking id from a signed manage token, or null if it isn't one / the signature is wrong. */
@@ -2902,9 +3338,13 @@ export async function finalizePaidOrder(orderId: number, info: PaymentInfo): Pro
   const paidOrder = (await r.getOrder(orderId))!;
   const freshBooking = booking ? await r.getBooking(booking.id) : null;
   const dto = await orderToDto(paidOrder, items, freshBooking);
-  const downloadLinks = product?.includes_digital ? await issueDownloadLinks(orderId) : [];
+  // Books read online (admin "Libros digitales") win; otherwise the legacy download links (Ajustes) still work.
+  const itemProducts = (await Promise.all(items.map((i) => r.getProductBySku(i.sku)))).filter((x): x is Product => Boolean(x));
+  const books = await grantEbooksForOrder(orderId, paidOrder.user_id, itemProducts.map((x) => x.id));
+  const readLinks = await Promise.all(books.map(async (b) => ({ title: b.title, url: await readerLink(paidOrder.user_id, b.slug) })));
+  const downloadLinks = product?.includes_digital && !books.length ? await issueDownloadLinks(orderId) : [];
   const manageUrl = freshBooking ? await freshManageUrl(freshBooking.id) : null;
-  const t = tplOrderConfirmation({ order: dto, downloadLinks, manageUrl, meetingUrl });
+  const t = tplOrderConfirmation({ order: dto, downloadLinks, readLinks, manageUrl, meetingUrl });
   await deliverEmail(r, {
     to: paidOrder.contact_email,
     subject: t.subject,
@@ -3158,6 +3598,7 @@ export function seoHeadHtml(h: SeoHead): string {
 /** Article + breadcrumb JSON-LD (the API is the single source: crawler HTML and the live app both use it). */
 export function blogPostJsonLd(post: BlogPost): object {
   const url = `${SEO_SITE}/blog/${post.slug}`;
+  const faq = faqFromHtml(post.body_html);
   const image = post.cover
     ? { "@type": "ImageObject", url: post.cover.og_url ?? post.cover.src, width: post.cover.og_url ? 1200 : post.cover.width, height: post.cover.og_url ? 630 : post.cover.height, caption: post.cover.alt ?? post.cover_alt ?? post.title }
     : seoAbs(post.cover_url || SEO_DEFAULT_IMAGE);
@@ -3182,6 +3623,9 @@ export function blogPostJsonLd(post: BlogPost): object {
         publisher: { "@id": `${SEO_SITE}/#negocio` },
         isPartOf: { "@id": `${SEO_SITE}/blog#blog` },
       },
+      ...(faq.length
+        ? [{ "@type": "FAQPage", "@id": `${url}#faq`, mainEntity: faq.map((x) => ({ "@type": "Question", name: x.q.slice(0, 300), acceptedAnswer: { "@type": "Answer", text: x.a.slice(0, 2000) } })) }]
+        : []),
       {
         "@type": "BreadcrumbList",
         itemListElement: [
@@ -3332,7 +3776,7 @@ function comingSoonGuard(req: Request, res: Response, next: NextFunction) {
 
 
 // ── Prerendered HTML served by the function (dist/**/*.html bundled via vercel.json includeFiles) ──
-const PRIVATE_PAGE = /^\/(cuenta|admin|entrar|gracias|reserva|confirmacion)(\/.*)?$|^\/libro\/comprar$/;
+const PRIVATE_PAGE = /^\/(cuenta|admin|entrar|gracias|reserva|confirmacion|vista-previa|acceso)(\/.*)?$|^\/libro\/comprar$/;
 const PAGE_CACHE = "public, max-age=0, s-maxage=600, stale-while-revalidate=86400";
 
 export function pageFileFor(pathname: string): { name: string; status: number; cache: string; noindex: boolean } {
@@ -3376,6 +3820,62 @@ function blobStore(): BlobStore {
     async put(pathname, body, contentType) {
       const r = await blobPut(pathname, body, { access: "public", contentType, addRandomSuffix: false, cacheControlMaxAge: 31_536_000, token });
       return r.url;
+    },
+  };
+}
+
+// ── Digital book files: PRIVATE Blob storage, read back only in small byte ranges ──
+export const EBOOK_MAX_BYTES = 200 * 1024 * 1024;
+export const EBOOK_CHUNK = 1024 * 1024; // pdf.js asks for 1 MB ranges; responses stay far below Vercel's body limit
+export const EBOOK_MAX_DEVICES = 3;
+export type EbookStore = {
+  /** How the admin's browser uploads: straight to Blob (client token) or, in tests, to our API. */
+  /** "private": a private Blob store (EBOOKS_BLOB_READ_WRITE_TOKEN); "public": the media store, unguessable path. */
+  access: "private" | "public";
+  uploadTicket(pathname: string): Promise<{ mode: "blob"; token: string } | { mode: "direct" }>;
+  putDirect(pathname: string, body: Buffer): Promise<void>;
+  size(pathname: string): Promise<number | null>;
+  /** Inclusive byte range. */
+  readRange(pathname: string, start: number, end: number): Promise<Buffer>;
+};
+let ebookOverride: EbookStore | null = null;
+export function __testSetEbookStore(store: EbookStore | null): void {
+  ebookOverride = store;
+}
+const usableToken = (v: string | undefined) => {
+  const t = String(v || "").trim();
+  return t && !t.includes("SENSITIVE") ? t : null;
+};
+function ebookStore(): EbookStore {
+  if (ebookOverride) return ebookOverride;
+  // Best: a dedicated PRIVATE store (files can't be opened by URL at all). Fallback: the public media store,
+  // with a 32-character random path that never leaves the server.
+  const privateToken = usableToken(process.env.EBOOKS_BLOB_READ_WRITE_TOKEN);
+  const token = privateToken ?? usableToken(process.env.BLOB_READ_WRITE_TOKEN);
+  if (!token) throw new HttpError(503, "errors.storageUnavailable");
+  const access = privateToken ? "private" : "public";
+  return {
+    access,
+    async uploadTicket(pathname) {
+      const clientToken = await generateClientTokenFromReadWriteToken({ token, pathname, allowedContentTypes: ["application/pdf"], maximumSizeInBytes: EBOOK_MAX_BYTES, addRandomSuffix: false, allowOverwrite: false, validUntil: Date.now() + 60 * 60_000 });
+      return { mode: "blob", token: clientToken };
+    },
+    async putDirect() {
+      throw new HttpError(400, "errors.uploadMode");
+    },
+    async size(pathname) {
+      try {
+        return (await blobHead(pathname, { token })).size;
+      } catch {
+        return null;
+      }
+    },
+    async readRange(pathname, start, end) {
+      const r = await blobGet(pathname, { access, token, useCache: false, headers: { Range: `bytes=${start}-${end}` } });
+      if (!r || !r.stream) throw new HttpError(404, "errors.notFound");
+      const buf = Buffer.from(await new Response(r.stream).arrayBuffer());
+      // A store that ignores Range would send everything: cut it to what was asked.
+      return buf.length > end - start + 1 ? buf.subarray(start, end + 1) : buf;
     },
   };
 }
@@ -3430,7 +3930,13 @@ function tocFromHtml(html: string): TocItem[] {
 export async function blogPostDto(row: BlogPostRow): Promise<BlogPost> {
   const prepared = row.body_html != null ? { html: row.body_html, toc: tocFromHtml(row.body_html) } : preparePostHtml(renderMarkdownServer(row.body_md));
   const media = row.cover_media_id ? await repo().getMedia(row.cover_media_id) : null;
-  return { ...row, body_html: prepared.html, toc: prepared.toc, cover: media ? mediaDto(media) : null };
+  const { body_editor: _editor, ...rest } = row; // internal notes never leave the admin
+  return { ...rest, body_html: prepared.html, toc: prepared.toc, cover: media ? mediaDto(media) : null };
+}
+
+/** Admin view of a post: the public DTO + the editor copy (with internal notes). */
+async function adminPostDto(row: BlogPostRow): Promise<BlogPost> {
+  return { ...(await blogPostDto(row)), editor_html: row.body_editor ?? null };
 }
 
 export async function blogSummaryDto(row: BlogSummaryRow): Promise<BlogPostSummary> {
@@ -3510,6 +4016,7 @@ export const ADMIN_ROUTE_ROLES = {
   testimonials: ["owner", "admin", "content"],
   settings: ["owner"],
   team: ["owner"],
+  books: ["owner", "admin"],
 } as const satisfies Record<string, readonly AdminRole[]>;
 
 /** 401 without a staff session, 403 when the role can't use this area. */
@@ -3560,6 +4067,7 @@ function csrfGuard(req: Request, res: Response, next: NextFunction) {
   if (req.path.startsWith("/api/webhooks/")) return next();
   // Image uploads send raw bytes: still not a "simple" CORS type, so a cross-site page can't send them.
   if (req.path === "/api/admin/media" && /^image\//.test(String(req.headers["content-type"] || ""))) return next();
+  if (req.path === "/api/admin/ebooks/upload" && String(req.headers["content-type"] || "").startsWith("application/pdf")) return next();
   if (!String(req.headers["content-type"] || "").includes("application/json")) return res.status(415).json({ error: "errors.jsonRequired" });
   next();
 }
@@ -3731,6 +4239,19 @@ function buildApp(): Express {
       ]);
       res.set("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=600");
       res.json({ posts: await Promise.all(rows.map(blogSummaryDto)), total, page, page_size: BLOG_PAGE, tags } satisfies BlogListResponse & { tags: unknown });
+    }),
+  );
+
+  app.get(
+    "/api/public/blog-preview/:token",
+    h(async (req, res) => {
+      res.set("Cache-Control", "no-store");
+      res.set("X-Robots-Tag", "noindex, nofollow");
+      const id = blogPreviewIdFromToken(String(req.params.token));
+      const row = id ? await repo().getBlogPreview(id) : null;
+      if (!row) throw new HttpError(404, "errors.notFound");
+      if (Date.parse(row.expires_at) < Date.now()) throw new HttpError(410, "errors.previewExpired");
+      res.json({ ...JSON.parse(row.payload), expires_at: row.expires_at } satisfies BlogPreviewResponse);
     }),
   );
 
@@ -4307,6 +4828,107 @@ function buildApp(): Express {
     }),
   );
 
+  // ── Digital books: reader (customers) ──
+  const DEVICE_COOKIE = "sm_dev";
+  /** A random id per browser (HttpOnly cookie, ~1 year): how "3 devices" is counted. */
+  const deviceHash = (req: Request, res: Response) => {
+    let d = parseCookies(req)[DEVICE_COOKIE];
+    if (!d || !/^[\w-]{20,64}$/.test(d)) {
+      d = randomToken(24);
+      res.append("Set-Cookie", [`${DEVICE_COOKIE}=${d}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${400 * 86400}`, ...(cookieSecure() ? ["Secure"] : [])].join("; "));
+    }
+    return sha256(d);
+  };
+  const openBook = async (req: AuthedRequest, res: Response) => {
+    const r = repo();
+    const e = await r.getEbookBySlug(String(req.params.slug));
+    if (!e || !e.active || !e.file_path) throw new HttpError(404, "errors.notFound");
+    const a = await r.getEbookAccess(e.id, req.user!.id);
+    if (!a || a.revoked_at) throw new HttpError(403, "errors.noBookAccess");
+    if (!(await r.touchEbookDevice(a.id, deviceHash(req, res), clampText(req.headers["user-agent"], 120) || null, EBOOK_MAX_DEVICES))) throw new HttpError(403, "errors.deviceLimit");
+    return { e, a };
+  };
+  const myEbook = (e: EbookRow, a: EbookAccessRow): MyEbook => ({ slug: e.slug, title: e.title, subtitle: e.subtitle, cover_url: e.cover_url, pages: e.pages, allow_download: e.allow_download, last_page: a.last_page, last_read_at: a.last_read_at });
+  /** Bytes of the PDF, only as an explicit range (≤ 1 MB): never the whole file in one response. */
+  const sendRange = async (req: Request, res: Response, e: EbookRow) => {
+    res.set("Cache-Control", "private, no-store");
+    res.set("X-Robots-Tag", "noindex, nofollow");
+    const m = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range || ""));
+    if (!m) throw new HttpError(416, "errors.rangeRequired");
+    const start = Number(m[1]);
+    if (start >= e.bytes) throw new HttpError(416, "errors.rangeRequired");
+    const end = Math.min(m[2] ? Number(m[2]) : start + EBOOK_CHUNK - 1, start + EBOOK_CHUNK - 1, e.bytes - 1);
+    if (end < start) throw new HttpError(416, "errors.rangeRequired");
+    const buf = await ebookStore().readRange(e.file_path!, start, end);
+    res.status(206).set({ "Content-Type": "application/octet-stream", "Content-Range": `bytes ${start}-${start + buf.length - 1}/${e.bytes}`, "Content-Length": String(buf.length) });
+    res.end(buf);
+  };
+
+  app.get(
+    "/api/account/ebooks",
+    requireAuth("customer"),
+    h(async (req: AuthedRequest, res) => {
+      const r = repo();
+      const out: MyEbook[] = [];
+      for (const a of await r.listUserEbookAccess(req.user!.id)) {
+        const e = await r.getEbook(a.ebook_id);
+        if (e && e.active && e.file_path) out.push(myEbook(e, a));
+      }
+      res.json({ ebooks: out });
+    }),
+  );
+
+  app.get(
+    "/api/account/ebooks/:slug",
+    requireAuth("customer"),
+    h(async (req: AuthedRequest, res) => {
+      const { e, a } = await openBook(req, res);
+      const u = req.user!;
+      const who = [u.first_name, u.last_name].filter(Boolean).join(" ");
+      res.set("Cache-Control", "private, no-store");
+      res.json({ ...myEbook(e, a), bytes: e.bytes, chunk: EBOOK_CHUNK, watermark: who ? `${who} · ${u.email}` : u.email } satisfies ReaderSession);
+    }),
+  );
+
+  app.get(
+    "/api/account/ebooks/:slug/data",
+    requireAuth("customer"),
+    h(async (req: AuthedRequest, res) => {
+      const { e } = await openBook(req, res);
+      await sendRange(req, res, e);
+    }),
+  );
+
+  app.put(
+    "/api/account/ebooks/:slug/progress",
+    requireAuth("customer"),
+    h(async (req: AuthedRequest, res) => {
+      const { e, a } = await openBook(req, res);
+      const page = Math.trunc(Number(req.body?.page));
+      if (!Number.isFinite(page) || page < 1 || (e.pages && page > e.pages)) throw new HttpError(400, "validation.page");
+      await repo().saveReadingProgress(a.id, page, new Date().toISOString());
+      res.json({ ok: true });
+    }),
+  );
+
+  /** One-use sign-in link from an email ("Leer mi libro"). A page posts it, so link scanners can't burn it. */
+  app.post(
+    "/api/auth/link",
+    h(async (req, res) => {
+      const token = String(req.body?.token || "");
+      const hit = token.length >= 20 ? await repo().consumeLoginLink(sha256(token), new Date().toISOString()) : null;
+      if (!hit) throw new HttpError(400, "errors.linkExpired");
+      const user = await repo().getUserById(hit.user_id);
+      if (!user) throw new HttpError(400, "errors.linkExpired");
+      const session = randomToken(32);
+      const expires = new Date(Date.now() + SESSION_DAYS.customer * 86400_000);
+      await repo().createSession({ user_id: user.id, token_hash: sha256(session), expires_at: expires.toISOString(), ip: clientIp(req), ua: clampText(req.headers["user-agent"], 255) || null });
+      await repo().updateUser(user.id, { last_login_at: new Date().toISOString() });
+      setSessionCookie(res, "customer", session, expires);
+      res.json({ user: toAuthUser(user), redirect: hit.redirect.startsWith("/cuenta") ? hit.redirect : "/cuenta" });
+    }),
+  );
+
   // ── Digital downloads ──
   app.get(
     "/api/downloads/:token",
@@ -4316,6 +4938,7 @@ function buildApp(): Express {
       if (!tok || new Date(tok.expires_at) < new Date() || tok.download_count >= tok.max_downloads) return res.redirect(302, "/cuenta/pedidos?descarga=vencida");
       const order = await r.getOrder(tok.order_id);
       if (!order || !["paid", "fulfilled", "shipped"].includes(order.status)) return res.redirect(302, "/cuenta/pedidos?descarga=vencida");
+      if ((await orderToDto(order)).ebooks.length) return res.redirect(302, "/cuenta/libros");
       const url = (await readSettings())[assetSetting[tok.asset_key]];
       if (!url) return res.redirect(302, "/cuenta/pedidos?descarga=pendiente");
       await r.bumpDownload(tok.id);
@@ -4489,7 +5112,154 @@ function buildApp(): Express {
     testimonials: requireAdmin("testimonials"),
     settings: requireAdmin("settings"),
     team: requireAdmin("team"),
+    books: requireAdmin("books"),
   };
+
+  // ── Digital books: admin ──
+  const EBOOK_PATH = /^ebooks\/[A-Za-z0-9_-]{20,48}\.pdf$/;
+  const ebooksWithCounts = async () => {
+    const r = repo();
+    const [list, counts] = await Promise.all([r.listEbooks(), r.countEbookReaders()]);
+    return list.map((e) => ebookDto(e, counts.get(e.id) ?? 0));
+  };
+  /** Everyone who already paid for a linked product gets the book (new book, or a product added later). */
+  const backfillAccess = async (e: EbookRow) => {
+    if (!e.active || !e.file_path || !e.product_ids.length) return 0;
+    let n = 0;
+    for (const o of await repo().paidOrdersWithProducts(e.product_ids)) {
+      const before = await repo().getEbookAccess(e.id, o.user_id);
+      if (before) continue; // never re-open access an admin revoked
+      await repo().grantEbookAccess({ ebook_id: e.id, user_id: o.user_id, order_id: o.order_id, source: "purchase" });
+      n++;
+    }
+    return n;
+  };
+
+  app.get(
+    "/api/admin/ebooks",
+    adm.books,
+    h(async (_req, res) => {
+      let storage: "private" | "public" | "missing" = "missing";
+      try {
+        storage = ebookStore().access;
+      } catch {
+        /* not configured */
+      }
+      res.json({ ebooks: await ebooksWithCounts(), storage });
+    }),
+  );
+
+  app.post(
+    "/api/admin/ebooks/upload-token",
+    adm.books,
+    h(async (_req, res) => {
+      const pathname = `ebooks/${randomToken(24)}.pdf`;
+      const t = await ebookStore().uploadTicket(pathname);
+      const store = ebookStore();
+      res.json((t.mode === "blob" ? { mode: "blob", pathname, token: t.token, access: store.access } : { mode: "direct", pathname, url: `/admin/ebooks/upload?path=${encodeURIComponent(pathname)}` }) satisfies EbookUploadTicket);
+    }),
+  );
+
+  app.put(
+    "/api/admin/ebooks/upload",
+    adm.books,
+    express.raw({ type: "application/pdf", limit: "60mb" }),
+    h(async (req, res) => {
+      const path = String(req.query.path || "");
+      if (!EBOOK_PATH.test(path) || !Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "validation.pdf");
+      await ebookStore().putDirect(path, req.body);
+      res.json({ ok: true });
+    }),
+  );
+
+  const saveEbook = async (req: AuthedRequest, id: number | null) => {
+    const v = validateEbook(req.body);
+    if (!v.ok) throw new HttpError(400, v.error);
+    const r = repo();
+    const prev = id ? await r.getEbook(id) : null;
+    if (id && !prev) throw new HttpError(404, "errors.notFound");
+    const clash = await r.getEbookBySlug(v.value.slug);
+    if (clash && clash.id !== id) throw new HttpError(409, "errors.slugTaken");
+    const products = await r.listProducts();
+    if (v.value.product_ids.some((pid) => !products.some((p) => p.id === pid))) throw new HttpError(400, "validation.product");
+    let file_path = prev?.file_path ?? null;
+    let bytes = prev?.bytes ?? 0;
+    const incoming = req.body?.file_path ? String(req.body.file_path) : null;
+    if (incoming && incoming !== file_path) {
+      if (!EBOOK_PATH.test(incoming)) throw new HttpError(400, "validation.pdf");
+      const store = ebookStore();
+      const size = await store.size(incoming);
+      if (!size || size > EBOOK_MAX_BYTES) throw new HttpError(400, "validation.pdf");
+      const head = await store.readRange(incoming, 0, 4);
+      if (head.toString("latin1") !== "%PDF-") throw new HttpError(400, "validation.pdf");
+      file_path = incoming;
+      bytes = size;
+    }
+    if (v.value.active && !file_path) throw new HttpError(400, "validation.pdfRequired");
+    const { product_ids, ...fields } = v.value;
+    const write: EbookWrite = { ...fields, pages: v.value.pages ?? (incoming ? null : prev?.pages ?? null), file_path, bytes };
+    const newId = id ? (await r.updateEbook(id, write), id) : await r.createEbook(write);
+    await r.setEbookProducts(newId, product_ids);
+    const fresh = (await r.getEbook(newId))!;
+    const granted = await backfillAccess(fresh);
+    return { ebook: ebookDto(fresh, (await r.countEbookReaders()).get(newId) ?? 0), granted };
+  };
+  app.post("/api/admin/ebooks", adm.books, h(async (req, res) => void res.status(201).json(await saveEbook(req, null))));
+  app.put("/api/admin/ebooks/:id", adm.books, h(async (req, res) => void res.json(await saveEbook(req, parseId(req.params.id)))));
+
+  const readerDtos = async (ebookId: number): Promise<EbookReader[]> =>
+    (await repo().listEbookReaders(ebookId)).map((x) => ({
+      access_id: x.id, user_id: x.user_id, email: x.email, name: [x.first_name, x.last_name].filter(Boolean).join(" "), source: x.source, order_number: x.order_number,
+      created_at: x.created_at, last_read_at: x.last_read_at, last_page: x.last_page, devices: x.devices, revoked: Boolean(x.revoked_at),
+    }));
+  const adminBook = async (raw: string) => {
+    const e = await repo().getEbook(parseId(raw));
+    if (!e) throw new HttpError(404, "errors.notFound");
+    return e;
+  };
+
+  app.get("/api/admin/ebooks/:id/readers", adm.books, h(async (req, res) => void res.json({ readers: await readerDtos((await adminBook(String(req.params.id))).id) })));
+
+  app.post(
+    "/api/admin/ebooks/:id/readers",
+    adm.books,
+    h(async (req, res) => {
+      const e = await adminBook(String(req.params.id));
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      if (!isValidEmail(email)) throw new HttpError(400, "validation.email");
+      if (!e.file_path || !e.active) throw new HttpError(409, "errors.bookNotReady");
+      const r = repo();
+      const user = (await r.getUserByEmail(email)) ?? (await r.createUser({ email, first_name: clampText(req.body?.first_name, 80) || null, last_name: null, phone: null, role: "customer" }));
+      await r.grantEbookAccess({ ebook_id: e.id, user_id: user.id, order_id: null, source: "grant" });
+      if (req.body?.notify !== false) {
+        const t = tplBookGranted({ name: user.first_name, title: e.title, url: await readerLink(user.id, e.slug) });
+        await deliverEmail(r, { to: user.email, subject: t.subject, html: t.html, template: "book_granted" });
+      }
+      res.status(201).json({ readers: await readerDtos(e.id) });
+    }),
+  );
+
+  const accessOf = async (req: Request) => {
+    const e = await adminBook(String(req.params.id));
+    const a = (await repo().listEbookReaders(e.id)).find((x) => x.id === parseId(req.params.aid));
+    if (!a) throw new HttpError(404, "errors.notFound");
+    return { e, a };
+  };
+  app.post("/api/admin/ebooks/:id/readers/:aid/revoke", adm.books, h(async (req, res) => { const { e, a } = await accessOf(req); await repo().setEbookAccessRevoked(a.id, true); res.json({ readers: await readerDtos(e.id) }); }));
+  app.post("/api/admin/ebooks/:id/readers/:aid/restore", adm.books, h(async (req, res) => { const { e, a } = await accessOf(req); await repo().setEbookAccessRevoked(a.id, false); res.json({ readers: await readerDtos(e.id) }); }));
+  app.post("/api/admin/ebooks/:id/readers/:aid/reset-devices", adm.books, h(async (req, res) => { const { e, a } = await accessOf(req); await repo().resetEbookDevices(a.id); res.json({ readers: await readerDtos(e.id) }); }));
+
+  /** Admin preview of the uploaded file (same ranges as readers, no device count). */
+  app.get(
+    "/api/admin/ebooks/:id/data",
+    adm.books,
+    h(async (req, res) => {
+      const e = await adminBook(String(req.params.id));
+      if (!e.file_path) throw new HttpError(404, "errors.notFound");
+      await sendRange(req, res, e);
+    }),
+  );
+
 
   // ── Team (owners only): staff live in `admins`; no env var decides who is staff ──
   const isRole = (v: unknown): v is AdminRole => v === "owner" || v === "admin" || v === "content";
@@ -4649,13 +5419,9 @@ function buildApp(): Express {
       if (!b) throw new HttpError(404, "errors.notFound");
       const to = req.body?.status as BookingStatus;
       if (!["completed", "cancelled", "no_show"].includes(to) || !canTransitionBooking(b.status, to)) throw new HttpError(409, "errors.invalidTransition");
-      await r.updateBooking(b.id, { status: to, ...(to === "cancelled" ? { cancelled_at: new Date().toISOString(), cancel_reason: clampText(req.body?.reason, 255) || "Cancelada por Silvia" } : {}) });
-      const fresh = (await r.getBooking(b.id))!;
-      if (to === "cancelled" && req.body?.notify !== false) {
-        const t = tplBookingChange({ kind: "cancelled", booking: toBookingDto(fresh), manageUrl: null, meetingUrl: null });
-        await deliverEmail(r, { to: fresh.customer_email, subject: t.subject, html: t.html, template: "booking_cancelled", attachments: [bookingIcs(fresh, null, "CANCEL")] });
-      }
-      res.json({ booking: toBookingDto(fresh) });
+      if (to === "cancelled") return res.json({ booking: toBookingDto(await cancelBookingAsAdmin(b, clampText(req.body?.reason, 255) || "Cancelada por Silvia", req.body?.notify !== false)) });
+      await r.updateBooking(b.id, { status: to });
+      res.json({ booking: toBookingDto((await r.getBooking(b.id))!) });
     }),
   );
 
@@ -4681,15 +5447,72 @@ function buildApp(): Express {
     }),
   );
 
+  /** Confirmed sessions overlapping any of `ranges` (sessions are short: look back one day). */
+  const bookingsInside = async (ranges: Array<{ starts_at: string; ends_at: string }>) => {
+    if (!ranges.length) return [];
+    const min = Math.min(...ranges.map((x) => Date.parse(x.starts_at)));
+    const max = Math.max(...ranges.map((x) => Date.parse(x.ends_at)));
+    const rows = await repo().listBookings({ statuses: ["confirmed"], from: new Date(min - 86400_000).toISOString(), to: new Date(max).toISOString(), limit: 5000 });
+    return rows.filter((bk) => ranges.some((x) => Date.parse(bk.starts_at) < Date.parse(x.ends_at) && Date.parse(bk.ends_at) > Date.parse(x.starts_at)));
+  };
+  /** Cancels as Silvia: status, reason, and (unless told not to) the usual cancellation email + .ics. */
+  const cancelBookingAsAdmin = async (b: BookingRow, reason: string, notify: boolean) => {
+    const r = repo();
+    await r.updateBooking(b.id, { status: "cancelled", cancelled_at: new Date().toISOString(), cancel_reason: reason });
+    const fresh = (await r.getBooking(b.id))!;
+    if (notify) {
+      const t = tplBookingChange({ kind: "cancelled", booking: toBookingDto(fresh), manageUrl: null, meetingUrl: null });
+      await deliverEmail(r, { to: fresh.customer_email, subject: t.subject, html: t.html, template: "booking_cancelled", attachments: [bookingIcs(fresh, null, "CANCEL")] });
+    }
+    return fresh;
+  };
+  const BLOCK_CANCEL_REASON = "Silvia no estará disponible en ese horario";
+  /** keep | cancel when sessions are inside; refuses to guess. */
+  const resolveConflicts = async (rows: Array<{ starts_at: string; ends_at: string }>, decision: unknown) => {
+    const conflicts = await bookingsInside(rows);
+    if (conflicts.length && decision !== "keep" && decision !== "cancel") throw new HttpError(409, "errors.blockConflicts");
+    return { conflicts, cancel: decision === "cancel" };
+  };
+
+  app.post(
+    "/api/admin/availability/blocks/preview",
+    adm.agenda,
+    h(async (req, res) => {
+      const rows = expandBlockInput(req.body, new Date(), { allowRepeat: !req.body?.id });
+      if (typeof rows === "string") throw new HttpError(400, rows);
+      const conflicts = await bookingsInside(rows);
+      res.json({ occurrences: rows.length, conflicts: conflicts.map(toBookingDto) } satisfies BlockPreview);
+    }),
+  );
+
   app.post(
     "/api/admin/availability/blocks",
     adm.agenda,
+    h(async (req: AuthedRequest, res) => {
+      const rows = expandBlockInput(req.body, new Date());
+      if (typeof rows === "string") throw new HttpError(400, rows);
+      const { conflicts, cancel } = await resolveConflicts(rows, req.body?.conflicts);
+      const r = repo();
+      const ids = await r.createBlocks(rows, req.admin?.id ?? null);
+      if (cancel) for (const bk of conflicts) await cancelBookingAsAdmin(bk, BLOCK_CANCEL_REASON, true);
+      res.status(201).json({ blocks: rows.map((b, i) => ({ id: ids[i], ...b })), cancelled: cancel ? conflicts.length : 0 });
+    }),
+  );
+
+  app.put(
+    "/api/admin/availability/blocks/:id",
+    adm.agenda,
     h(async (req, res) => {
-      const start = new Date(String(req.body?.starts_at || ""));
-      const end = new Date(String(req.body?.ends_at || ""));
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) throw new HttpError(400, "validation.invalidRange");
-      const id = await repo().createBlock({ starts_at: start.toISOString(), ends_at: end.toISOString(), reason: clampText(req.body?.reason, 160) || null });
-      res.status(201).json({ block: { id, starts_at: start.toISOString(), ends_at: end.toISOString(), reason: clampText(req.body?.reason, 160) || null } });
+      const r = repo();
+      const id = parseId(req.params.id);
+      const current = await r.getBlock(id);
+      if (!current) throw new HttpError(404, "errors.notFound");
+      const rows = expandBlockInput(req.body, new Date(), { allowRepeat: false, seriesId: current.series_id });
+      if (typeof rows === "string") throw new HttpError(400, rows);
+      const { conflicts, cancel } = await resolveConflicts(rows, req.body?.conflicts);
+      await r.updateBlock(id, rows[0]);
+      if (cancel) for (const bk of conflicts) await cancelBookingAsAdmin(bk, BLOCK_CANCEL_REASON, true);
+      res.json({ block: { id, ...rows[0] }, cancelled: cancel ? conflicts.length : 0 });
     }),
   );
 
@@ -4697,8 +5520,77 @@ function buildApp(): Express {
     "/api/admin/availability/blocks/:id",
     adm.agenda,
     h(async (req, res) => {
-      await repo().deleteBlock(parseId(req.params.id));
-      res.json({ ok: true });
+      const r = repo();
+      const id = parseId(req.params.id);
+      const current = await r.getBlock(id);
+      if (!current) throw new HttpError(404, "errors.notFound");
+      if (req.query.scope === "series" && current.series_id) {
+        const deleted = await r.deleteBlockSeries(current.series_id, current.starts_at);
+        return res.json({ ok: true, deleted });
+      }
+      await r.deleteBlock(id);
+      res.json({ ok: true, deleted: 1 });
+    }),
+  );
+
+  // ── Owner calendar: everything on one timeline (layers follow the admin's role) ──
+  app.get(
+    "/api/admin/calendar",
+    adm.agenda,
+    h(async (req: AuthedRequest, res) => {
+      const from = new Date(String(req.query.from || ""));
+      const to = new Date(String(req.query.to || ""));
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) throw new HttpError(400, "validation.invalidRange");
+      if (to.getTime() - from.getTime() > 93 * 86400_000) throw new HttpError(400, "validation.rangeTooLong");
+      const role = req.admin!.role;
+      const layers: CalendarEventType[] = ["booking", "hold", "block"];
+      if ((ADMIN_ROUTE_ROLES.orders as readonly string[]).includes(role)) layers.push("order");
+      if ((ADMIN_ROUTE_ROLES.blog as readonly string[]).includes(role)) layers.push("post");
+      const r = repo();
+      const fromIso = from.toISOString();
+      const toIsoV = to.toISOString();
+      const [rules, blocks, bookings, orders, posts] = await Promise.all([
+        r.getAvailabilityRules(),
+        r.listBlocks(fromIso, toIsoV),
+        r.listBookings({ from: new Date(from.getTime() - 86400_000).toISOString(), to: toIsoV, limit: 5000 }),
+        layers.includes("order") ? r.listOrdersPaidBetween(fromIso, toIsoV, 2000) : Promise.resolve([] as OrderRow[]),
+        layers.includes("post") ? r.listBlogCalendar(fromIso, toIsoV) : Promise.resolve([]),
+      ]);
+      const items = orders.length ? await r.getOrderItems(orders.map((o) => o.id)) : new Map<number, OrderItem[]>();
+      const plus = (iso: string, min: number) => new Date(Date.parse(iso) + min * 60000).toISOString();
+      const events: CalendarEvent[] = [
+        ...bookings
+          .filter((b) => b.status !== "expired" && Date.parse(b.ends_at) > from.getTime())
+          .map((b): CalendarEvent => ({
+            id: `booking-${b.id}`,
+            type: b.status === "pending_payment" ? "hold" : "booking",
+            ref_id: b.id,
+            starts_at: b.starts_at,
+            ends_at: b.ends_at,
+            title: b.customer_name,
+            subtitle: b.product_name,
+            status: b.status,
+            all_day: false,
+            amount_cents: null,
+            href: b.order_id && layers.includes("order") ? `/admin/pedidos/${b.order_id}` : null,
+          })),
+        ...blocks.map((b): CalendarEvent => ({ id: `block-${b.id}`, type: "block", ref_id: b.id, starts_at: b.starts_at, ends_at: b.ends_at, title: b.reason || "", subtitle: null, status: b.kind, all_day: b.all_day, amount_cents: null, href: null, series_id: b.series_id })),
+        ...orders.map((o): CalendarEvent => ({
+          id: `order-${o.id}`,
+          type: "order",
+          ref_id: o.id,
+          starts_at: o.paid_at!,
+          ends_at: plus(o.paid_at!, 30),
+          title: `${o.order_number} · ${o.contact_name}`,
+          subtitle: (items.get(o.id) ?? []).map((i) => (i.quantity > 1 ? `${i.quantity}× ${i.name}` : i.name)).join(", ") || null,
+          status: o.status,
+          all_day: false,
+          amount_cents: o.total_cents,
+          href: `/admin/pedidos/${o.id}`,
+        })),
+        ...posts.map((p): CalendarEvent => ({ id: `post-${p.id}`, type: "post", ref_id: p.id, starts_at: p.at, ends_at: plus(p.at, 30), title: p.title, subtitle: `/blog/${p.slug}`, status: p.status, all_day: false, amount_cents: null, href: `/admin/blog/${p.id}` })),
+      ].sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at) || a.id.localeCompare(b.id));
+      res.json({ from: fromIso, to: toIsoV, events, rules, layers } satisfies CalendarResponse);
     }),
   );
 
@@ -4936,7 +5828,7 @@ function buildApp(): Express {
     h(async (req, res) => {
       const row = await repo().getBlogPost(parseId(req.params.id));
       if (!row) throw new HttpError(404, "errors.notFound");
-      res.json({ post: await blogPostDto(row) });
+      res.json({ post: await adminPostDto(row) });
     }),
   );
 
@@ -4969,7 +5861,7 @@ function buildApp(): Express {
       await r.addBlogRevision(newId, { ...rest, tags: tags.map((t) => t.name) }, req.admin?.id ?? null, REVISIONS_KEPT);
     }
     if (isPostVisible(value) || (prev && isPostVisible(prev))) void requestRebuild("blog"); // home / blog teasers
-    return blogPostDto((await r.getBlogPost(newId))!);
+    return adminPostDto((await r.getBlogPost(newId))!);
   };
 
   app.get(
@@ -5017,6 +5909,58 @@ function buildApp(): Express {
     }),
   );
 
+  const BLOG_PREVIEW_DAYS = 7;
+  /** Internal links in the article that lead nowhere (static pages, live posts and tag pages count). */
+  const brokenInternalLinks = async (html: string, ownSlug: string): Promise<string[]> => {
+    const r = repo();
+    const out = new Set<string>();
+    const statics = new Set([...SEO_SITEMAP.map(([path]) => path), "/agendar", "/capitulo-gratis", "/libro/comprar", "/entrar", "/cuenta"]);
+    for (const m of html.matchAll(/<a href="([^"]+)"/g)) {
+      const href = m[1].replace(/&amp;/g, "&");
+      const site = /^https:\/\/(www\.)?silviamercadofinanzas\.com/.exec(href);
+      if (!href.startsWith("/") && !site) continue;
+      const path = (site ? href.slice(site[0].length) || "/" : href).split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+      if (statics.has(path) || path === "/blog" || /^\/blog\/tema\/[a-z0-9-]+$/.test(path)) continue;
+      const slug = /^\/blog\/([a-z0-9-]+)$/.exec(path)?.[1];
+      if (slug) {
+        if (slug === ownSlug) continue;
+        const p = await r.getBlogPostBySlug(slug);
+        if (p && isPostVisible(p)) continue;
+      }
+      out.add(href);
+    }
+    return [...out].slice(0, 20);
+  };
+
+  /**
+   * Preview the current editor state exactly as readers will see it, without saving the post. Stored as a
+   * private, signed link (7 days, refreshed on every preview; one per post so a shared link stays current).
+   */
+  app.post(
+    "/api/admin/blog/preview",
+    adm.blog,
+    h(async (req: AuthedRequest, res) => {
+      const v = validateBlogPost({ ...req.body, status: "draft" });
+      if (!v.ok) throw new HttpError(400, v.error);
+      const r = repo();
+      const postId = Number.isInteger(req.body?.post_id) && req.body.post_id > 0 ? Number(req.body.post_id) : null;
+      const prev = postId ? await r.getBlogPost(postId) : null;
+      if (postId && !prev) throw new HttpError(404, "errors.notFound");
+      const media = v.value.cover_media_id ? await r.getMedia(v.value.cover_media_id) : null;
+      const now = new Date().toISOString();
+      const w = v.value;
+      const post: BlogPost = {
+        id: postId ?? 0, slug: w.slug, title: w.title, excerpt: w.excerpt, body_md: "", body_html: w.body_html, category: w.category, cover_url: w.cover_url, cover_alt: w.cover_alt,
+        cover: media ? mediaDto(media) : null, cta: w.cta, status: prev?.status ?? "draft", published_at: prev?.published_at ?? now, scheduled_at: prev?.scheduled_at ?? null, updated_at: now,
+        seo_title: w.seo_title, seo_description: w.seo_description, focus_keyword: w.focus_keyword, tags: w.tags, word_count: w.word_count, reading_minutes: w.reading_minutes, toc: tocFromHtml(w.body_html),
+      };
+      const related = await Promise.all((await r.relatedBlogPosts({ id: postId ?? 0, category: w.category, tags: w.tags }, now, 3)).map(blogSummaryDto));
+      const expires_at = new Date(Date.now() + BLOG_PREVIEW_DAYS * 86400_000).toISOString();
+      const id = await r.saveBlogPreview({ post_id: postId, payload: JSON.stringify({ post, related, seo: blogPostSeo(post) }), created_by: req.admin?.id ?? null, expires_at });
+      res.json({ url: `/vista-previa/${blogPreviewToken(id)}`, expires_at, broken_links: await brokenInternalLinks(w.body_html, w.slug) } satisfies BlogPreviewLink);
+    }),
+  );
+
   app.post(
     "/api/admin/blog",
     adm.blog,
@@ -5058,6 +6002,7 @@ function buildApp(): Express {
       const reminders = await runBookingReminders(now);
       // Scheduled posts are already visible once due (queries check scheduled_at); this makes it official.
       const published = await repo().publishDueBlogPosts(now.toISOString());
+      await repo().purgeBlogPreviews(now.toISOString());
       if (published) void requestRebuild("blog-scheduled");
       res.json({ ok: true, reminders, expired, published });
     }),

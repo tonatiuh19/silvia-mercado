@@ -9,11 +9,39 @@ import BlogEditor, { seoChecks, toInput } from "./BlogEditor";
 
 // TipTap needs a real browser (contenteditable); its behaviour is covered end-to-end (e2e/blog.spec.ts).
 // Here a plain textarea stands in, so the page's logic can be tested quickly and deterministically.
-vi.mock("@/components/editor/RichEditor", () => ({
-  RichEditor: ({ value, onChange }: { value: string; onChange: (html: string, words: number) => void }) => (
-    <textarea aria-label="Contenido" value={value} onChange={(e) => onChange(e.target.value, e.target.value.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length)} />
-  ),
-}));
+/** A tiny stand-in for the TipTap editor instance (outline + notes read the document through it). */
+const noteType = { name: "note" };
+const fakeEditor = {
+  state: {
+    doc: {
+      descendants(cb: (n: any, pos: number) => void) {
+        cb({ type: { name: "heading" }, attrs: { level: 2 }, textContent: "Introducción" }, 0);
+        cb({ type: { name: "heading" }, attrs: { level: 3 }, textContent: "" }, 20);
+        cb({ type: { name: "text" }, isText: true, text: "El 60 %", nodeSize: 7, marks: [{ type: noteType, attrs: { id: "n1", note: "¿Cifra actual?", by: "Silvia" } }] }, 40);
+        cb({ type: { name: "text" }, isText: true, text: " no ahorra", nodeSize: 10, marks: [{ type: noteType, attrs: { id: "n1", note: "¿Cifra actual?", by: "Silvia" } }] }, 47);
+      },
+    },
+    get tr() {
+      return fakeEditor.tr;
+    },
+  },
+  tr: { removeMark: vi.fn() },
+  schema: { marks: { note: noteType } },
+  on: vi.fn(),
+  off: vi.fn(),
+  selection: vi.fn(),
+  chain: () => ({ focus: () => ({ setTextSelection: (pos: number) => ({ run: () => fakeEditor.selection(pos) }) }) }),
+  view: { domAtPos: () => ({ node: document.body }), dispatch: vi.fn() },
+};
+vi.mock("@/components/editor/RichEditor", async () => {
+  const { useEffect } = await import("react");
+  return {
+    RichEditor: ({ value, onChange, onReady }: { value: string; onChange: (html: string, words: number) => void; onReady?: (e: unknown) => void }) => {
+      useEffect(() => onReady?.(fakeEditor), [onReady]);
+      return <textarea aria-label="Contenido" value={value} onChange={(e) => onChange(e.target.value, e.target.value.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length)} />;
+    },
+  };
+});
 
 const saved = (over: Partial<BlogPost> = {}): BlogPost => ({
   id: 12, slug: "mi-post", title: "Mi post", excerpt: "E", body_md: "", body_html: "<p>Hola</p>", category: "ahorro", cover_url: null, cover_alt: null, cover: null, cta: "libro", status: "draft",
@@ -57,6 +85,7 @@ describe("Blog editor page", () => {
     expect(screen.getByText("#presupuesto")).toBeInTheDocument();
     await userEvent.type(tags, "ahorro{Enter}"); // duplicate ignored
     expect(screen.getAllByText(/^#/)).toHaveLength(2);
+    await userEvent.click(screen.getByRole("tab", { name: /SEO/ }));
     expect(within(screen.getByTestId("google-preview")).getByText(/Fondo de Emergencia · Silvia Mercado/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Guardar borrador" }));
     await waitFor(() => expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ title: "Fondo de Emergencia", status: "draft", tags: ["Ahorro", "presupuesto"], expected_updated_at: null }));
@@ -68,7 +97,7 @@ describe("Blog editor page", () => {
     renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
     expect(await screen.findByRole("button", { name: "Actualizar artículo" })).toBeInTheDocument();
     await userEvent.click(screen.getByText("Programado"));
-    expect(screen.getByRole("button", { name: "Programar" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revisar y programar" })).toBeInTheDocument();
     expect(screen.getByLabelText("Fecha y hora de publicación")).toBeInTheDocument();
     await userEvent.click(screen.getByText("Borrador"));
     fireEvent.keyDown(screen.getByLabelText("Título del artículo"), { key: "s", ctrlKey: true });
@@ -115,10 +144,12 @@ describe("Blog editor page", () => {
       "GET /admin/blog/12/revisions/7": () => ({ data: { snapshot: { title: "Título viejo", excerpt: "Resumen viejo", body_html: "<p>Viejo</p>", tags: ["Viejo"] } } }),
     });
     renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
+    await userEvent.click(await screen.findByRole("tab", { name: "Historial" }));
     await userEvent.click(await screen.findByRole("button", { name: "Ver versiones anteriores" }));
     await userEvent.click(await screen.findByRole("button", { name: "Restaurar" }));
     expect(await screen.findByDisplayValue("Título viejo")).toBeInTheDocument();
     expect(screen.getByLabelText("Contenido")).toHaveValue("<p>Viejo</p>");
+    await userEvent.click(screen.getByRole("tab", { name: "Ajustes" }));
     expect(screen.getByText("#Viejo")).toBeInTheDocument();
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
   });
@@ -149,14 +180,12 @@ describe("Blog editor page", () => {
     const { calls } = mockApi({ "GET /admin/blog/12": () => ({ data: { post: saved({ tags: [{ slug: "ahorro", name: "Ahorro" }] }) } }), "POST /admin/media": () => ({ status: 201, data: { media } }) });
     const { container } = renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
     await screen.findByDisplayValue("Mi post");
-    const input = container.querySelector<HTMLInputElement>('aside input[type="file"]')!;
-    await userEvent.upload(input, new File([new Uint8Array(2000)], "portada.jpg", { type: "image/jpeg" }));
-    await waitFor(() => expect(container.querySelector("aside img")).toHaveAttribute("src", media.src));
+    await userEvent.upload(screen.getByLabelText("Sube la portada (se optimiza sola)"), new File([new Uint8Array(2000)], "portada.jpg", { type: "image/jpeg" }));
+    await waitFor(() => expect(container.querySelector("figure img")).toHaveAttribute("src", media.src));
     expect(calls.find((c) => c.url === "/admin/media")).toBeTruthy();
     expect(screen.getByLabelText("Descripción de la portada")).toHaveValue("Mi post"); // pre-filled, editable
-    expect(screen.getByText(/Así se verá al compartir/).parentElement!.querySelector("img")).toHaveAttribute("src", media.og_url);
     await userEvent.click(screen.getByRole("button", { name: "Quitar portada" }));
-    expect(container.querySelector("aside img")).toBeNull();
+    expect(container.querySelector("figure img")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Quitar Ahorro" }));
     expect(screen.queryByText("#Ahorro")).toBeNull();
   });
@@ -165,9 +194,9 @@ describe("Blog editor page", () => {
     mockApi({ "GET /admin/blog/12": () => ({ data: { post: saved() } }), "POST /admin/media": () => ({ status: 503, data: { error: "errors.storageUnavailable" } }) });
     const { container } = renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
     await screen.findByDisplayValue("Mi post");
-    await userEvent.upload(container.querySelector<HTMLInputElement>('aside input[type="file"]')!, new File([new Uint8Array(10)], "p.jpg", { type: "image/jpeg" }));
+    await userEvent.upload(screen.getByLabelText("Sube la portada (se optimiza sola)"), new File([new Uint8Array(10)], "p.jpg", { type: "image/jpeg" }));
     expect(await screen.findByText("El almacenamiento de imágenes no está configurado.")).toBeInTheDocument();
-    expect(container.querySelector("aside img")).toBeNull();
+    expect(container.querySelector("figure img")).toBeNull();
   });
 
   it("discarding a local backup removes it", async () => {
@@ -179,5 +208,94 @@ describe("Blog editor page", () => {
     expect(localStorage.getItem("sm-blog-backup-12")).toBeNull();
     expect(screen.getByDisplayValue("Mi post")).toBeInTheDocument();
   });
-});
 
+  it("first publish goes through the review: real preview (private link) at device sizes, checklist, Google / share cards, then publish", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { calls } = mockApi({
+      "GET /admin/blog/12": () => ({ data: { post: saved({ body_html: '<h2></h2><p>Hola <a href="/blog/no-existe">x</a></p><img src="https://b/x.webp">' }) } }),
+      "POST /admin/blog/preview": () => ({ data: { url: "/vista-previa/5.sig", expires_at: "2030-01-08T00:00:00.000Z", broken_links: ["/blog/no-existe"] } }),
+      "PUT /admin/blog/12": (b) => ({ data: { post: saved({ ...b, tags: [], status: b.status, published_at: "2030-01-02T00:00:00Z", updated_at: "2030-01-02T00:00:00.000Z" }) } }),
+    });
+    renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
+    await screen.findByDisplayValue("Mi post");
+    await userEvent.click(screen.getByText("Publicado"));
+    await userEvent.click(screen.getByRole("button", { name: "Revisar y publicar" }));
+    const dlg = await screen.findByRole("dialog", { name: "Revisión antes de publicar" });
+    expect(calls.some((c) => c.method === "PUT")).toBe(false); // nothing published yet
+    expect(calls.find((c) => c.url === "/admin/blog/preview")!.body).toMatchObject({ post_id: 12, title: "Mi post" });
+    expect(await within(dlg).findByTitle("Vista previa del artículo")).toHaveAttribute("src", expect.stringMatching(/^\/vista-previa\/5\.sig\?v=\d+$/));
+    // Checklist: warns (never blocks).
+    expect(within(dlg).getByText(/Los enlaces internos funcionan \(revisa: \/blog\/no-existe\)/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/Sin subtítulos ni preguntas vacías \(hay 1\)/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/falta 1/)).toBeInTheDocument();
+    // Devices.
+    await userEvent.click(within(dlg).getByRole("radio", { name: "Teléfono" }));
+    expect(within(dlg).getByRole("radio", { name: "Teléfono" })).toHaveAttribute("aria-checked", "true");
+    // Share link.
+    expect(within(dlg).getByLabelText("Enlace privado de vista previa")).toHaveValue("https://silviamercadofinanzas.com/vista-previa/5.sig");
+    await userEvent.click(within(dlg).getByRole("button", { name: /Copiar/ }));
+    expect(writeText).toHaveBeenCalledWith("https://silviamercadofinanzas.com/vista-previa/5.sig");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Publicar ahora" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ status: "published" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Actualizar artículo" })).toBeInTheDocument();
+  });
+
+  it("preview of a draft has no publish button; a validation error from the API shows in the review", async () => {
+    mockApi({
+      "GET /admin/blog/12": () => ({ data: { post: saved() } }),
+      "POST /admin/blog/preview": () => ({ status: 400, data: { error: "validation.titleRequired" } }),
+    });
+    renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
+    await screen.findByDisplayValue("Mi post");
+    await userEvent.click(screen.getByRole("button", { name: /Vista previa/ }));
+    const dlg = await screen.findByRole("dialog", { name: "Revisión antes de publicar" });
+    expect(await within(dlg).findByRole("alert")).toBeInTheDocument();
+    expect(within(dlg).queryByRole("button", { name: "Publicar ahora" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("focus mode hides the admin menu; the panel closes and opens; word goal is remembered per post", async () => {
+    mockApi({ "GET /admin/blog/12": () => ({ data: { post: saved() } }) });
+    const v = renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
+    await screen.findByDisplayValue("Mi post");
+    await userEvent.click(screen.getByRole("button", { name: "Modo enfoque" }));
+    expect(document.documentElement.dataset.focus).toBe("1");
+    await userEvent.click(screen.getByRole("tab", { name: "Esquema" }));
+    expect(screen.getByRole("button", { name: "Introducción" })).toBeInTheDocument(); // outline from the document
+    await userEvent.type(screen.getByLabelText("Meta de palabras"), "800");
+    expect(localStorage.getItem("sm-blog-goal-12")).toBe("800");
+    expect(screen.getByRole("progressbar", { name: "Meta de palabras" })).toHaveAttribute("aria-valuemax", "800");
+    await userEvent.click(screen.getByRole("button", { name: "Panel del artículo" }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+    v.unmount();
+    expect(document.documentElement.dataset.focus).toBeUndefined(); // leaving the editor restores the menu
+  });
+
+  it("loads the editor copy (with internal notes) instead of the public HTML", async () => {
+    mockApi({ "GET /admin/blog/12": () => ({ data: { post: saved({ body_html: "<p>Hola</p>", editor_html: '<p><span class="note" data-note="revisar" data-note-id="a1">Hola</span></p>' }) } }) });
+    renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
+    await waitFor(() => expect(screen.getByLabelText("Contenido")).toHaveValue('<p><span class="note" data-note="revisar" data-note-id="a1">Hola</span></p>'));
+  });
+
+  it("outline jumps to headings; notes are listed and resolved (marks removed)", async () => {
+    mockApi({ "GET /admin/blog/12": () => ({ data: { post: saved() } }) });
+    renderApp(<BlogEditor />, { url: "/admin/blog/12", path: "/admin/blog/:id", state: state() });
+    await screen.findByDisplayValue("Mi post");
+    await userEvent.click(screen.getByRole("tab", { name: "Esquema" }));
+    await userEvent.click(screen.getByRole("button", { name: "Introducción" }));
+    expect(fakeEditor.selection).toHaveBeenCalledWith(1);
+    expect(screen.getByText("(subtítulo vacío)")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Notas/ }));
+    expect(screen.getByText("¿Cifra actual?")).toBeInTheDocument();
+    expect(screen.getByText("“El 60 % no ahorra”")).toBeInTheDocument();
+    expect(screen.getByText("— Silvia")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("¿Cifra actual?"));
+    expect(fakeEditor.selection).toHaveBeenCalledWith(41);
+    await userEvent.click(screen.getByRole("button", { name: "Resolver" }));
+    expect(fakeEditor.tr.removeMark).toHaveBeenCalledTimes(2);
+    expect(fakeEditor.view.dispatch).toHaveBeenCalled();
+  });
+});

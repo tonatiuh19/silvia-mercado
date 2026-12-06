@@ -149,6 +149,23 @@ export interface BlogPost {
   word_count: number;
   reading_minutes: number;
   toc: TocItem[];
+  /** Admin only: the editor copy with internal notes (null when there are none). */
+  editor_html?: string | null;
+}
+
+/** Shareable, private preview of an unpublished version (POST /api/admin/blog/preview). */
+export interface BlogPreviewLink {
+  url: string;
+  expires_at: string;
+  /** Internal links in the text that lead nowhere. */
+  broken_links: string[];
+}
+
+export interface BlogPreviewResponse {
+  post: BlogPost;
+  related: BlogPostSummary[];
+  seo: { title: string; description: string; image: string | null; image_alt: string; json_ld: object };
+  expires_at: string;
 }
 
 export interface BlogTag {
@@ -216,11 +233,67 @@ export interface AvailabilityRule {
   end_time: string;
 }
 
+export const BLOCK_KINDS = ["vacation", "personal", "event", "training", "health", "other"] as const;
+export type BlockKind = (typeof BLOCK_KINDS)[number];
+
 export interface AvailabilityBlock {
   id: number;
   starts_at: string;
   ends_at: string;
+  /** Internal note: never shown to customers. */
   reason: string | null;
+  kind: BlockKind;
+  /** Whole local days (CDMX): starts/ends at midnight. */
+  all_day: boolean;
+  /** Occurrences created together by "repeat weekly" share it. */
+  series_id: string | null;
+}
+
+/** Block form, in CDMX wall time. All-day: dates inclusive, times ignored. */
+export interface BlockInput {
+  kind: BlockKind;
+  all_day: boolean;
+  start_date: string;
+  end_date: string;
+  start_time?: string;
+  end_time?: string;
+  reason?: string;
+  /** Weekly repeat (create only): weekdays 0=Sun…6, until YYYY-MM-DD inclusive. */
+  repeat?: { weekdays: number[]; until: string } | null;
+  /** What to do with confirmed sessions inside the block (required when there are any). */
+  conflicts?: "keep" | "cancel";
+}
+
+export interface BlockPreview {
+  occurrences: number;
+  conflicts: Booking[];
+}
+
+export type CalendarEventType = "booking" | "hold" | "order" | "block" | "post";
+export interface CalendarEvent {
+  id: string;
+  type: CalendarEventType;
+  ref_id: number;
+  starts_at: string;
+  ends_at: string;
+  title: string;
+  subtitle: string | null;
+  /** booking/order/post status, or the block kind. */
+  status: string;
+  all_day: boolean;
+  amount_cents: number | null;
+  href: string | null;
+  /** Blocks only: the weekly series it belongs to. */
+  series_id?: string | null;
+}
+
+export interface CalendarResponse {
+  from: string;
+  to: string;
+  events: CalendarEvent[];
+  rules: AvailabilityRule[];
+  /** Layers this admin's role can see. */
+  layers: CalendarEventType[];
 }
 
 export type BookingStatus = "pending_payment" | "confirmed" | "completed" | "cancelled" | "no_show" | "expired";
@@ -336,6 +409,8 @@ export interface Order {
   booking: Booking | null;
   /** Digital editions the order unlocks (only once paid). */
   downloads: DownloadAsset[];
+  /** Books read online ("Mis libros") that this order unlocked. */
+  ebooks: Array<{ slug: string; title: string }>;
   created_at: string;
 }
 
@@ -508,4 +583,73 @@ export interface CouponPreview {
   min_charge_applied: boolean;
   /** Monthly products: the discount applies to the first month only. */
   first_month_only: boolean;
+}
+
+// ── Digital books (online reader) ──
+
+export interface Ebook {
+  id: number;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  cover_url: string | null;
+  pages: number | null;
+  bytes: number;
+  has_file: boolean;
+  allow_download: boolean;
+  active: boolean;
+  /** Buying any of these products unlocks the book. */
+  product_ids: number[];
+  readers: number;
+  updated_at: string;
+}
+
+export interface EbookInput {
+  title: string;
+  slug?: string;
+  subtitle?: string | null;
+  cover_url?: string | null;
+  allow_download: boolean;
+  active: boolean;
+  product_ids: number[];
+  /** A freshly uploaded PDF (from /admin/ebooks/upload-token). */
+  file_path?: string | null;
+  pages?: number | null;
+}
+
+export type EbookUploadTicket = { mode: "blob"; pathname: string; token: string; access: "private" | "public" } | { mode: "direct"; pathname: string; url: string };
+
+export interface EbookReader {
+  access_id: number;
+  user_id: number;
+  email: string;
+  name: string;
+  source: "purchase" | "grant";
+  order_number: string | null;
+  created_at: string;
+  last_read_at: string | null;
+  last_page: number;
+  devices: number;
+  revoked: boolean;
+}
+
+/** A book in "Mi cuenta → Mis libros". */
+export interface MyEbook {
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  cover_url: string | null;
+  pages: number | null;
+  allow_download: boolean;
+  last_page: number;
+  last_read_at: string | null;
+}
+
+/** What the reader needs to open a book (the bytes come in ranges from /data). */
+export interface ReaderSession extends MyEbook {
+  bytes: number;
+  /** Max bytes per range request. */
+  chunk: number;
+  /** Stamped faintly on every page. */
+  watermark: string;
 }

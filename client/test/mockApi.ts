@@ -77,7 +77,7 @@ export const order = (over: Partial<Order> = {}): Order => ({
   id: 9, order_number: "SM-XYZ999", kind: "book", status: "fulfilled", currency: "MXN", subtotal_cents: 2900, discount_cents: 0, coupon_code: null, shipping_cents: 0, total_cents: 2900,
   contact_name: "Ana López", contact_email: "ana@example.com", contact_phone: "+525512345678", shipping: null, carrier: null, tracking_number: null, shipped_at: null,
   needs_invoice: false, invoice: null, invoice_sent_at: null, payment_method: "card", paid_at: "2030-01-01T00:00:00Z", notes: null,
-  items: [{ sku: "book-digital", name: "Edición Digital", unit_price_cents: 2900, quantity: 1 }], booking: null, downloads: [{ format: "pdf", available: true }, { format: "epub", available: false }, { format: "mobi", available: false }], created_at: "2030-01-01T00:00:00Z", ...over,
+  items: [{ sku: "book-digital", name: "Edición Digital", unit_price_cents: 2900, quantity: 1 }], booking: null, ebooks: [], downloads: [{ format: "pdf", available: true }, { format: "epub", available: false }, { format: "mobi", available: false }], created_at: "2030-01-01T00:00:00Z", ...over,
 });
 
 export const SETTINGS: AdminSettings = { meeting_url: "", admin_notify_email: "", whatsapp_number: "", contact_email: "", social_instagram: "", social_facebook: "", social_linkedin: "", social_youtube: "", social_tiktok: "", free_chapter_url: "", asset_pdf_url: "", asset_epub_url: "", asset_mobi_url: "", booking_min_notice_hours: "24", booking_max_days_ahead: "60" };

@@ -56,8 +56,14 @@ CREATE TABLE `availability_blocks` (
   `ends_at` datetime NOT NULL,
   `reason` varchar(160) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `kind` enum('vacation','personal','event','training','health','other') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'other',
+  `all_day` tinyint(1) NOT NULL DEFAULT '0',
+  `series_id` char(36) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_by` bigint unsigned DEFAULT NULL,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) CLUSTERED ,
-  KEY `idx_blocks_range` (`starts_at`,`ends_at`)
+  KEY `idx_blocks_range` (`starts_at`,`ends_at`),
+  KEY `idx_blocks_series` (`series_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 ;
 
@@ -108,6 +114,7 @@ CREATE TABLE `blog_posts` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `body_html` mediumtext COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `body_editor` mediumtext COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `cover_alt` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `cover_media_id` bigint unsigned DEFAULT NULL,
   `seo_title` varchar(70) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
@@ -382,6 +389,7 @@ CREATE TABLE `orders` (
   KEY `idx_orders_user` (`user_id`,`created_at`),
   KEY `idx_orders_status` (`status`,`created_at`),
   KEY `idx_orders_coupon` (`coupon_id`),
+  KEY `idx_orders_paid_at` (`paid_at`),
   CONSTRAINT `fk_orders_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 ;
@@ -500,3 +508,69 @@ CREATE TABLE `users` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 ;
 
+CREATE TABLE `blog_previews` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `post_id` bigint unsigned DEFAULT NULL,
+  `payload` mediumtext COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_by` bigint unsigned DEFAULT NULL,
+  `expires_at` datetime NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) CLUSTERED,
+  UNIQUE KEY `uq_blog_previews_post` (`post_id`),
+  KEY `idx_blog_previews_expires` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE ebooks (
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  slug            VARCHAR(120) NOT NULL,
+  title           VARCHAR(200) NOT NULL,
+  subtitle        VARCHAR(300) NULL,
+  cover_url       VARCHAR(500) NULL,
+  file_path       VARCHAR(300) NULL,
+  bytes           BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  pages           INT UNSIGNED NULL,
+  allow_download  TINYINT(1) NOT NULL DEFAULT 0,
+  active          TINYINT(1) NOT NULL DEFAULT 1,
+  created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_ebooks_slug (slug)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE ebook_products (
+  ebook_id    BIGINT UNSIGNED NOT NULL,
+  product_id  BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (ebook_id, product_id),
+  KEY idx_ebook_products_product (product_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE ebook_access (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  ebook_id      BIGINT UNSIGNED NOT NULL,
+  user_id       BIGINT UNSIGNED NOT NULL,
+  order_id      BIGINT UNSIGNED NULL,
+  source        ENUM('purchase','grant') NOT NULL DEFAULT 'purchase',
+  revoked_at    DATETIME NULL,
+  last_page     INT UNSIGNED NOT NULL DEFAULT 1,
+  last_read_at  DATETIME NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_ebook_access (ebook_id, user_id),
+  KEY idx_ebook_access_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE ebook_devices (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  access_id     BIGINT UNSIGNED NOT NULL,
+  device_hash   CHAR(64) NOT NULL,
+  label         VARCHAR(120) NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_ebook_device (access_id, device_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE login_links (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id     BIGINT UNSIGNED NOT NULL,
+  token_hash  CHAR(64) NOT NULL,
+  redirect    VARCHAR(300) NOT NULL,
+  expires_at  DATETIME NOT NULL,
+  used_at     DATETIME NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_login_links_hash (token_hash),
+  KEY idx_login_links_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

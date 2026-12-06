@@ -5,7 +5,7 @@
  */
 import type { AdminStats, AvailabilityBlock, AvailabilityRule, BlogPost, ContactMessage, CorporateLead, Coupon, OrderItem, Product, Testimonial } from "../shared/api";
 import { gridInMemory, type GridEntity } from "./index";
-import type { AdminRow, BlogPostRow, BlogRevisionRow, MediaRow, BookingRow, DownloadTokenRow, LeadRow, OrderRow, OtpRow, Range, Repo, UserRow } from "./index";
+import type { AdminRow, EbookAccessRow, EbookRow, BlogPostRow, BlogRevisionRow, MediaRow, BookingRow, DownloadTokenRow, LeadRow, OrderRow, OtpRow, Range, Repo, UserRow } from "./index";
 
 const SEED_PRODUCTS: Array<Omit<Product, "id">> = [
   { sku: "book-digital", kind: "book", name: "Edición Digital", description: "Descarga inmediata", price_cents: 2900, compare_at_cents: null, billing: "one_time", duration_min: null, is_physical: false, includes_digital: true, includes_session_sku: null, features: ["PDF, EPUB y MOBI"], popular: false, active: true, sort_order: 1 },
@@ -41,6 +41,7 @@ function emptyState() {
     corporate: [] as CorporateLead[],
     testimonials: [] as Testimonial[],
     posts: [] as BlogPostRow[],
+    previews: [] as Array<{ id: number; post_id: number | null; payload: string; created_by: number | null; expires_at: string }>,
     blogRevisions: [] as BlogRevisionRow[],
     slugRedirects: new Map<string, number>(),
     media: [] as MediaRow[],
@@ -50,6 +51,10 @@ function emptyState() {
     admins: [] as AdminRow[],
     adminOtps: [] as OtpRow[],
     adminSessions: [] as Array<{ admin_id: number; token_hash: string; expires_at: string }>,
+    ebooks: [] as EbookRow[],
+    ebookAccess: [] as EbookAccessRow[],
+    ebookDevices: [] as Array<{ id: number; access_id: number; device_hash: string; label: string | null; last_seen_at: string }>,
+    loginLinks: [] as Array<{ user_id: number; token_hash: string; redirect: string; expires_at: string; used_at: string | null }>,
     seq: 100,
   };
 }
@@ -221,16 +226,132 @@ export function createMemoryRepo(): Repo & { state: MemoryState } {
     async replaceAvailabilityRules(rules) {
       s.rules = rules.map((r) => ({ ...r, id: id() }));
     },
-    async listBlocks(from, to) {
-      return clone(s.blocks.filter((b) => t(b.ends_at) > t(from) && t(b.starts_at) < t(to)));
+    async listEbooks() {
+      return clone([...s.ebooks].sort((a, b) => a.title.localeCompare(b.title) || a.id - b.id));
     },
-    async createBlock(b) {
-      const row = { id: id(), ...b };
-      s.blocks.push(row);
+    async getEbook(eid) {
+      return clone(s.ebooks.find((e) => e.id === eid) ?? null);
+    },
+    async getEbookBySlug(slug) {
+      return clone(s.ebooks.find((e) => e.slug === slug) ?? null);
+    },
+    async createEbook(e) {
+      if (s.ebooks.some((x) => x.slug === e.slug)) throw Object.assign(new Error("dup"), { code: "ER_DUP_ENTRY" });
+      const row: EbookRow = { ...e, id: id(), product_ids: [], created_at: nowIso(), updated_at: nowIso() };
+      s.ebooks.push(row);
       return row.id;
+    },
+    async updateEbook(eid, e) {
+      const row = s.ebooks.find((x) => x.id === eid);
+      if (row) Object.assign(row, e, { updated_at: nowIso() });
+    },
+    async setEbookProducts(eid, productIds) {
+      const row = s.ebooks.find((x) => x.id === eid);
+      if (row) row.product_ids = [...new Set(productIds)].sort((a, b) => a - b);
+    },
+    async ebookIdsForProducts(productIds) {
+      return s.ebooks.filter((e) => e.active && e.product_ids.some((p) => productIds.includes(p))).map((e) => e.id).sort((a, b) => a - b);
+    },
+    async grantEbookAccess(a) {
+      const hit = s.ebookAccess.find((x) => x.ebook_id === a.ebook_id && x.user_id === a.user_id);
+      if (hit) {
+        hit.revoked_at = null;
+        hit.order_id = hit.order_id ?? a.order_id;
+        return hit.id;
+      }
+      const row: EbookAccessRow = { id: id(), ...a, revoked_at: null, last_page: 1, last_read_at: null, created_at: nowIso() };
+      s.ebookAccess.push(row);
+      return row.id;
+    },
+    async getEbookAccess(eid, uid) {
+      return clone(s.ebookAccess.find((x) => x.ebook_id === eid && x.user_id === uid) ?? null);
+    },
+    async listUserEbookAccess(uid) {
+      return clone(s.ebookAccess.filter((x) => x.user_id === uid && !x.revoked_at));
+    },
+    async listEbookReaders(eid) {
+      return s.ebookAccess
+        .filter((x) => x.ebook_id === eid)
+        .sort((a, b) => t(b.created_at) - t(a.created_at) || b.id - a.id)
+        .map((a) => {
+          const u = s.users.find((x) => x.id === a.user_id)!;
+          return { ...clone(a), email: u.email, first_name: u.first_name, last_name: u.last_name, order_number: s.orders.find((o) => o.id === a.order_id)?.order_number ?? null, devices: s.ebookDevices.filter((d) => d.access_id === a.id).length };
+        });
+    },
+    async countEbookReaders() {
+      const m = new Map<number, number>();
+      for (const a of s.ebookAccess) if (!a.revoked_at) m.set(a.ebook_id, (m.get(a.ebook_id) ?? 0) + 1);
+      return m;
+    },
+    async setEbookAccessRevoked(aid, revoked) {
+      const a = s.ebookAccess.find((x) => x.id === aid);
+      if (a) a.revoked_at = revoked ? nowIso() : null;
+    },
+    async resetEbookDevices(aid) {
+      s.ebookDevices = s.ebookDevices.filter((d) => d.access_id !== aid);
+    },
+    async touchEbookDevice(aid, hash, label, max) {
+      const hit = s.ebookDevices.find((d) => d.access_id === aid && d.device_hash === hash);
+      if (hit) return (hit.last_seen_at = nowIso()), true;
+      if (s.ebookDevices.filter((d) => d.access_id === aid).length >= max) return false;
+      s.ebookDevices.push({ id: id(), access_id: aid, device_hash: hash, label, last_seen_at: nowIso() });
+      return true;
+    },
+    async saveReadingProgress(aid, page, at) {
+      const a = s.ebookAccess.find((x) => x.id === aid);
+      if (a) Object.assign(a, { last_page: page, last_read_at: at });
+    },
+    async paidOrdersWithProducts(productIds) {
+      return s.orders
+        .filter((o) => ["paid", "fulfilled", "shipped"].includes(o.status) && s.items.some((i) => i.order_id === o.id && productIds.includes(i.product_id)))
+        .sort((a, b) => a.id - b.id)
+        .map((o) => ({ order_id: o.id, user_id: o.user_id }));
+    },
+    async createLoginLink(l) {
+      s.loginLinks.push({ ...l, used_at: null });
+    },
+    async consumeLoginLink(hash, now) {
+      const l = s.loginLinks.find((x) => x.token_hash === hash && !x.used_at && t(x.expires_at) > t(now));
+      if (!l) return null;
+      l.used_at = now;
+      return { user_id: l.user_id, redirect: l.redirect };
+    },
+    async listBlocks(from, to) {
+      return clone(s.blocks.filter((b) => t(b.ends_at) > t(from) && t(b.starts_at) < t(to)).sort((a, b) => t(a.starts_at) - t(b.starts_at) || a.id - b.id));
+    },
+    async getBlock(bid) {
+      return clone(s.blocks.find((b) => b.id === bid) ?? null);
+    },
+    async createBlocks(rows) {
+      return rows.map((b) => {
+        const row = { id: id(), ...b };
+        s.blocks.push(row);
+        return row.id;
+      });
+    },
+    async updateBlock(bid, b) {
+      s.blocks = s.blocks.map((x) => (x.id === bid ? { id: bid, ...b } : x));
     },
     async deleteBlock(bid) {
       s.blocks = s.blocks.filter((b) => b.id !== bid);
+    },
+    async deleteBlockSeries(series, from) {
+      const before = s.blocks.length;
+      s.blocks = s.blocks.filter((b) => !(b.series_id === series && t(b.starts_at) >= t(from)));
+      return before - s.blocks.length;
+    },
+    async listOrdersPaidBetween(from, to, limit) {
+      return clone(s.orders.filter((o) => o.paid_at && t(o.paid_at) >= t(from) && t(o.paid_at) < t(to)).sort((a, b) => t(a.paid_at!) - t(b.paid_at!) || a.id - b.id).slice(0, limit));
+    },
+    async listBlogCalendar(from, to) {
+      const at = (p: BlogPostRow) => (p.status === "published" ? p.published_at : p.status === "scheduled" ? p.scheduled_at : null);
+      return s.posts
+        .filter((p) => {
+          const a = at(p);
+          return a && t(a) >= t(from) && t(a) < t(to);
+        })
+        .map((p) => ({ id: p.id, slug: p.slug, title: p.title, status: p.status, at: at(p)! }))
+        .sort((a, b) => t(a.at) - t(b.at) || a.id - b.id);
     },
     async listBusyRanges(from, to, now, exclude): Promise<Range[]> {
       return busy(from, to, now, exclude).map((b) => ({ starts_at: b.starts_at, ends_at: b.ends_at }));
@@ -472,7 +593,7 @@ export function createMemoryRepo(): Repo & { state: MemoryState } {
     },
     async createBlogPost(p) {
       // Defaults for every v2 field, so fixtures shaped like old (markdown) posts behave like real old posts.
-      const defaults = { body_md: "", body_html: null, cover_alt: null, cover_media_id: null, scheduled_at: null, seo_title: null, seo_description: null, focus_keyword: null, word_count: 0, reading_minutes: 1, tags: [] };
+      const defaults = { body_md: "", body_html: null, body_editor: null, cover_alt: null, cover_media_id: null, scheduled_at: null, seo_title: null, seo_description: null, focus_keyword: null, word_count: 0, reading_minutes: 1, tags: [] };
       const row = { ...defaults, ...clone(p), id: id(), updated_at: nowIso() } as BlogPostRow;
       s.posts.push(row);
       return row.id;
@@ -525,6 +646,22 @@ export function createMemoryRepo(): Repo & { state: MemoryState } {
     async getSlugRedirect(slug) {
       const pid = s.slugRedirects.get(slug);
       return pid && s.posts.some((p) => p.id === pid) ? pid : null;
+    },
+    async saveBlogPreview(p) {
+      const hit = p.post_id ? s.previews.find((x) => x.post_id === p.post_id) : null;
+      if (hit) return (Object.assign(hit, p), hit.id);
+      const row = { id: id(), ...p };
+      s.previews.push(row);
+      return row.id;
+    },
+    async getBlogPreview(pid) {
+      const r = s.previews.find((x) => x.id === pid);
+      return r ? { id: r.id, post_id: r.post_id, payload: r.payload, expires_at: r.expires_at } : null;
+    },
+    async purgeBlogPreviews(now) {
+      const before = s.previews.length;
+      s.previews = s.previews.filter((x) => t(x.expires_at) >= t(now));
+      return before - s.previews.length;
     },
     async publishDueBlogPosts(now) {
       let n = 0;

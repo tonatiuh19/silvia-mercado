@@ -33,7 +33,7 @@ async function sessionFor(email: string, role: "customer" | "admin"): Promise<st
 
 const PUBLIC = ["/", "/sobre-mi", "/libro", "/libro/comprar?sku=book-physical", "/servicios", "/agendar", "/empresas", "/blog", "/contacto", "/capitulo-gratis", "/aviso-de-privacidad", "/terminos", "/reembolsos", "/confirmacion?estado=ok", "/reserva/token-invalido", "/entrar", "/no-existe"];
 const ACCOUNT = ["/cuenta", "/cuenta/pedidos", "/cuenta/sesiones", "/cuenta/perfil"];
-const ADMIN = ["/admin", "/admin/pedidos", "/admin/citas", "/admin/disponibilidad", "/admin/contactos", "/admin/mensajes", "/admin/blog", "/admin/blog/nuevo", "/admin/testimonios", "/admin/precios", "/admin/cupones", "/admin/ajustes"];
+const ADMIN = ["/admin", "/admin/libros", "/cuenta/libros", "/acceso/x", "/admin/pedidos", "/vista-previa/0.x", "/admin/calendario", "/admin/calendario?v=week", "/admin/citas", "/admin/disponibilidad", "/admin/contactos", "/admin/mensajes", "/admin/blog", "/admin/blog/nuevo", "/admin/testimonios", "/admin/precios", "/admin/cupones", "/admin/ajustes"];
 
 let failures = 0;
 try {

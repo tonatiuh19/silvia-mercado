@@ -6,6 +6,14 @@ export const api = axios.create({
   withCredentials: true,
 });
 
+// Writes must be JSON (the API's CSRF guard answers 415 otherwise). Axios drops Content-Type when a request
+// has no body, which is every DELETE: send an empty JSON object so the header survives.
+api.interceptors.request.use((config) => {
+  const method = (config.method || "get").toLowerCase();
+  if (["post", "put", "patch", "delete"].includes(method) && config.data === undefined) config.data = {};
+  return config;
+}, undefined, { synchronous: true });
+
 const RELOAD_KEY = "sm_cs_reload";
 /** At most one reload per minute: if the page itself isn't locked (misconfigured edge), never loop. */
 function reloadOnce(): void {

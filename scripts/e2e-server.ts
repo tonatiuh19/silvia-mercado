@@ -20,7 +20,7 @@ process.env.STRIPE_PUBLISHABLE_KEY = "pk_test_e2e";
 
 import express from "express";
 import { createServer as createVite } from "vite";
-import { __testClearEmailDryRuns, __testGetEmailDryRuns, __testSetBlobStore, __testSetPayments, __testSetRepo, createServer } from "../api/index";
+import { __testClearEmailDryRuns, __testGetEmailDryRuns, __testSetBlobStore, __testSetEbookStore, __testSetPayments, __testSetRepo, createServer } from "../api/index";
 import { createMemoryRepo } from "../api/testMemoryRepo";
 import { createFakePayments } from "../api/testHelpers";
 
@@ -29,6 +29,8 @@ let repo = createMemoryRepo();
 let payments = createFakePayments();
 /** Uploaded images (fake Vercel Blob), served back at /__e2e/blob/… so pages really load them. */
 const blobs = new Map<string, { bytes: Buffer; type: string }>();
+/** Book PDFs (fake private storage: uploaded straight to the API, read back in ranges). */
+const books = new Map<string, Buffer>();
 
 const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
 
@@ -39,6 +41,14 @@ async function seed() {
   __testSetPayments(payments);
   __testClearEmailDryRuns();
   blobs.clear();
+  books.clear();
+  __testSetEbookStore({
+    access: "private",
+    uploadTicket: async () => ({ mode: "direct" }),
+    putDirect: async (p, b) => void books.set(p, b),
+    size: async (p) => books.get(p)?.length ?? null,
+    readRange: async (p, a, b) => books.get(p)!.subarray(a, b + 1),
+  });
   __testSetBlobStore({ put: async (path, bytes, type) => (blobs.set(path, { bytes, type }), `/__e2e/blob/${path}`) });
   const s = repo.state;
   await repo.setSettings({ meeting_url: "https://meet.example.com/silvia", admin_notify_email: "silvia@e2e.test", contact_email: "hola@e2e.test", asset_pdf_url: "https://files.example.com/libro.pdf", booking_min_notice_hours: "1", booking_max_days_ahead: "90", free_chapter_url: "https://files.example.com/capitulo.pdf" });

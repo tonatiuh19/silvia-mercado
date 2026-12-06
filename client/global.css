@@ -248,6 +248,202 @@
 }
 
 
+/* ── Article blocks (blog editor v3). Same HTML in the editor and for readers. ── */
+.prose-article aside.callout {
+  position: relative;
+}
+.prose-article aside.callout > * + * {
+  margin-top: 0.6em;
+}
+.prose-article aside.callout-info {
+  border-left-color: hsl(213 91% 35%);
+}
+.prose-article aside.callout-important {
+  border-left-color: hsl(25 95% 50%);
+  background: hsl(33 100% 96%);
+}
+.prose-article aside.callout-example {
+  border-left-color: hsl(262 60% 55%);
+  background: hsl(262 80% 97%);
+}
+.prose-article aside.callout-takeaways,
+.prose-article aside.callout-learn {
+  border: 1px solid hsl(var(--border));
+  border-radius: 1.25rem;
+  background: #fff;
+  padding: 1.25rem 1.5rem;
+  box-shadow: 0 10px 30px -18px hsl(230 60% 20% / 0.35);
+}
+.prose-article aside.callout-takeaways {
+  border-top: 4px solid var(--pink);
+}
+.prose-article aside.callout-learn {
+  border-top: 4px solid var(--navy);
+}
+.prose-article aside.callout::before {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: hsl(215 16% 40%);
+}
+.prose-article aside.callout-tip::before { content: "Consejo"; color: hsl(152 60% 28%); }
+.prose-article aside.callout-info::before { content: "Dato"; color: hsl(213 91% 30%); }
+.prose-article aside.callout-warning::before { content: "Atención"; color: hsl(330 80% 42%); }
+.prose-article aside.callout-important::before { content: "Importante"; color: hsl(25 90% 38%); }
+.prose-article aside.callout-example::before { content: "Ejemplo"; color: hsl(262 50% 45%); }
+.prose-article aside.callout-takeaways::before { content: "Puntos clave"; color: var(--pink-ink, hsl(330 80% 40%)); }
+.prose-article aside.callout-learn::before { content: "Lo que aprenderás"; color: var(--navy); }
+.prose-article ol.steps {
+  list-style: none;
+  padding-left: 0;
+  counter-reset: step;
+}
+.prose-article ol.steps > li {
+  position: relative;
+  counter-increment: step;
+  padding: 0 0 0.9rem 3rem;
+  min-height: 2.25rem;
+  border-left: 2px dashed hsl(var(--border));
+  margin-left: 1.1rem;
+  padding-left: 2rem;
+}
+.prose-article ol.steps > li:last-child {
+  border-left-color: transparent;
+}
+.prose-article ol.steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: -1.15rem;
+  top: -0.1rem;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: var(--navy);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+.prose-article details {
+  border: 1px solid hsl(var(--border));
+  border-radius: 1rem;
+  background: #fff;
+  padding: 0.2rem 1.1rem;
+}
+.prose-article details + details {
+  margin-top: 0.6rem;
+}
+.prose-article details > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 0.75rem 1.8rem 0.75rem 0;
+  font-weight: 600;
+  color: var(--ink);
+  position: relative;
+}
+.prose-article details > summary::-webkit-details-marker { display: none; }
+.prose-article details > summary::after {
+  content: "+";
+  position: absolute;
+  right: 0;
+  top: 0.55rem;
+  font-size: 1.3rem;
+  color: var(--pink);
+}
+.prose-article details[open] > summary::after { content: "–"; }
+.prose-article details > div {
+  padding-bottom: 0.9rem;
+}
+.prose-article details > div > * + * { margin-top: 0.6em; }
+.prose-article:not(.ProseMirror) details.faq > summary::before {
+  content: "P. ";
+  color: var(--pink);
+}
+.prose-article .cols {
+  display: grid;
+  gap: 1.5rem;
+}
+@media (min-width: 640px) {
+  .prose-article .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.prose-article .col { min-width: 0; }
+.prose-article .col > * + * { margin-top: 0.8em; }
+.prose-article .gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+@media (min-width: 640px) {
+  .prose-article .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.prose-article .gallery figure { margin: 0; }
+.prose-article .gallery figure img { aspect-ratio: 1; object-fit: cover; border-radius: 0.9rem; }
+.prose-article p.cta-button { text-align: center; }
+.prose-article p.cta-button a {
+  display: inline-flex;
+  min-height: 3rem;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--pink);
+  padding: 0.7rem 1.75rem;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 700;
+}
+.prose-article aside.product-card { min-height: 1px; }
+.prose-article iframe[src*="spotify.com"] { aspect-ratio: auto; height: 232px; }
+.prose-article iframe[src*="instagram.com"] { aspect-ratio: auto; height: 640px; max-width: 540px; margin-inline: auto; }
+.prose-article iframe[src*="tiktok.com"] { aspect-ratio: auto; height: 740px; max-width: 340px; margin-inline: auto; }
+/* Editor only */
+.ProseMirror span.note {
+  background: hsl(48 100% 85%);
+  border-bottom: 2px solid hsl(45 93% 47%);
+  border-radius: 0.2rem;
+  cursor: help;
+}
+.ProseMirror aside.product-card {
+  display: block;
+  padding: 1rem 1.25rem;
+  border-radius: 1.25rem;
+  background: linear-gradient(135deg, var(--navy), hsl(230 60% 14%));
+  color: #fff;
+  font-weight: 600;
+}
+.ProseMirror .ProseMirror-selectednode {
+  outline: 2px solid var(--pink);
+  outline-offset: 3px;
+  border-radius: 0.75rem;
+}
+.ProseMirror .col, .ProseMirror .gallery {
+  outline: 1px dashed hsl(var(--border));
+  outline-offset: 4px;
+  border-radius: 0.5rem;
+}
+.ProseMirror .details-edit {
+  border: 1px solid hsl(var(--border));
+  border-radius: 1rem;
+  background: #fff;
+  padding: 0.2rem 1.1rem 0.6rem;
+}
+.ProseMirror .details-edit + .details-edit { margin-top: 0.6rem; }
+.ProseMirror .details-edit > .summary-edit {
+  padding: 0.75rem 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ProseMirror .details-edit.faq > .summary-edit::before { content: "P. "; color: var(--pink); }
+.ProseMirror .details-edit.toggle > .summary-edit::before { content: "▸ "; color: var(--pink); }
+.ProseMirror .details-edit > div:not(.summary-edit) > * + * { margin-top: 0.6em; }
+/* Focus mode (blog editor): the admin menu steps aside. */
+html[data-focus] .portal-shell { grid-template-columns: minmax(0, 1fr); }
+html[data-focus] .portal-sidebar,
+html[data-focus] .portal-mobile-bar { display: none; }
+
+
 /* ── OTP code boxes (passwordless sign-in) ─────────────────────────────── */
 .otp-code {
   display: grid;
@@ -1075,4 +1271,10 @@
   .portal-sidebar-nav {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Book reader: nothing to print. */
+@media print {
+  .reader-root { display: none !important; }
+  body:has(.reader-root)::after { content: "Este libro es de lectura en línea y no se puede imprimir."; display: block; padding: 2rem; font: 16px sans-serif; }
 }

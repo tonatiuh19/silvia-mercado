@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Clock, Facebook, Link2, Linkedin, ListOrdered, MessageCircle, Share2 } from "lucide-react";
-import type { BlogPost as Post, TocItem } from "@shared/api";
+import type { BlogPost as Post, BlogPostSummary, Product, TocItem } from "@shared/api";
 import PageMeta from "@/components/PageMeta";
 import { LeadForm } from "@/components/site/LeadForm";
 import { Eyebrow, SilviaPhoto, btnPink } from "@/components/site/primitives";
 import { BlogImage } from "@/components/site/BlogImage";
 import { cn } from "@/lib/cn";
-import { formatDateLong, formatShortDate } from "@/lib/format";
+import { formatDateLong, formatMXN, formatShortDate } from "@/lib/format";
 import { SITE_URL } from "@/seo/pages";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { fetchPost } from "@/store/slices/siteSlice";
+import { fetchPost, fetchSite } from "@/store/slices/siteSlice";
 import { ArticleSkeleton } from "@/components/ui/Skeleton";
 
 const CTA_PATH = { libro: "/libro", consulta: "/agendar", capitulo: "/capitulo-gratis" } as const;
@@ -117,10 +118,6 @@ export default function BlogPost() {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const { post, related, seo, redirect, postLoading, postError } = useAppSelector((s) => s.site);
-  const [articleEl, setArticleEl] = useState<HTMLElement | null>(null);
-  const [tocOpen, setTocOpen] = useState(false);
-  const progress = useReadingProgress(articleEl);
-  const active = useActiveHeading(post?.toc ?? []);
 
   useEffect(() => {
     void dispatch(fetchPost(slug));
@@ -142,10 +139,75 @@ export default function BlogPost() {
       </section>
     );
   }
+  return <ArticleView post={post} related={related} seo={seo} />;
+}
+
+type ArticleSeo = { title: string; description: string; image: string | null; image_alt: string; json_ld: object } | null;
+
+/** Product / newsletter cards placed in the text (<aside class="product-card" data-sku>): live name, price and button. */
+function ProductCards({ root, products }: { root: HTMLElement | null; products: Product[] }) {
+  const { t } = useTranslation();
+  const [slots, setSlots] = useState<HTMLElement[]>([]);
+  useEffect(() => {
+    setSlots(root ? [...root.querySelectorAll<HTMLElement>("aside.product-card[data-sku]")] : []);
+  }, [root]);
+  return (
+    <>
+      {slots.map((el, i) => {
+        const sku = el.dataset.sku ?? "";
+        if (sku === "newsletter")
+          return createPortal(
+            <div className="not-prose rounded-3xl bg-secondary p-6">
+              <p className="mb-3 font-display text-xl font-semibold text-navy-950">{t("blog.newsletterTitle")}</p>
+              <LeadForm source="newsletter" />
+            </div>,
+            el,
+            `card-${i}`,
+          );
+        const p = products.find((x) => x.sku === sku && x.active);
+        if (!p) return null;
+        const href = p.kind === "book" ? `/libro/comprar?sku=${p.sku}` : "/agendar";
+        return createPortal(
+          <div className="flex flex-col gap-4 rounded-3xl bg-gradient-to-br from-navy to-navy-950 p-6 text-white shadow-xl sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold uppercase tracking-widest text-pink">{p.kind === "book" ? t("blog.cardBook") : t("blog.cardService")}</p>
+              <p className="mt-1 font-display text-xl font-semibold">{p.name}</p>
+              {p.description ? <p className="mt-1 text-sm text-white/75">{p.description}</p> : null}
+            </div>
+            <div className="shrink-0 text-left sm:text-right">
+              <p className="font-display text-2xl font-semibold">{formatMXN(p.price_cents)}</p>
+              <Link to={href} className={`${btnPink} mt-2 min-h-10 px-5 py-2 text-sm no-underline`}>
+                {p.kind === "book" ? t("blog.cardBuy") : t("blog.cardBook2")}
+              </Link>
+            </div>
+          </div>,
+          el,
+          `card-${i}`,
+        );
+      })}
+    </>
+  );
+}
+
+/** The article as readers see it (the live page and the private preview render this same component). */
+export function ArticleView({ post, related, seo, preview }: { post: Post; related: BlogPostSummary[]; seo: ArticleSeo; preview?: boolean }) {
+  const { t } = useTranslation();
+  const dispatch = useAppDispatch();
+  const products = useAppSelector((s) => s.site.data?.products ?? []);
+  const [articleEl, setArticleEl] = useState<HTMLElement | null>(null);
+  const [bodyEl, setBodyEl] = useState<HTMLElement | null>(null);
+  const [tocOpen, setTocOpen] = useState(false);
+  const progress = useReadingProgress(articleEl);
+  const active = useActiveHeading(post.toc);
+  const hasCards = /class="product-card"/.test(post.body_html);
+  useEffect(() => {
+    if (hasCards && !products.length) void dispatch(fetchSite());
+  }, [hasCards, products.length, dispatch]);
   const showToc = post.toc.length >= 3;
   return (
     <article className="px-4 pb-24 pt-10 sm:px-6">
-      {seo ? <PageMeta title={seo.title} description={seo.description} canonical={`/blog/${post.slug}`} image={seo.image ?? undefined} imageAlt={seo.image_alt} ogType="article" publishedTime={post.published_at} modifiedTime={post.updated_at} jsonLd={seo.json_ld} /> : null}
+      {preview && seo ? <PageMeta title={seo.title} description={seo.description} noIndex /> : null}
+      {seo && !preview ? <PageMeta title={seo.title} description={seo.description} canonical={`/blog/${post.slug}`} image={seo.image ?? undefined} imageAlt={seo.image_alt} ogType="article" publishedTime={post.published_at} modifiedTime={post.updated_at} jsonLd={seo.json_ld} /> : null}
       <div className="fixed inset-x-0 top-0 z-50 h-1 origin-left bg-pink transition-transform duration-150" style={{ transform: `scaleX(${progress})` }} role="progressbar" aria-label={t("blog.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)} />
       <div className={cn("mx-auto", showToc ? "max-w-6xl lg:grid lg:grid-cols-[minmax(0,1fr)_16rem] lg:gap-12" : "max-w-3xl")}>
         <div ref={setArticleEl} className="mx-auto w-full min-w-0 max-w-3xl">
@@ -188,7 +250,8 @@ export default function BlogPost() {
             </div>
           ) : null}
 
-          <div className="prose-article mt-8" dangerouslySetInnerHTML={{ __html: post.body_html }} />
+          <div ref={setBodyEl} className="prose-article mt-8" dangerouslySetInnerHTML={{ __html: post.body_html }} />
+          {hasCards ? <ProductCards key={post.body_html} root={bodyEl} products={products} /> : null}
 
           {post.tags.length ? (
             <p className="mt-10 flex flex-wrap gap-2">

@@ -11,6 +11,7 @@ import type {
   AdminStats,
   AvailabilityBlock,
   AvailabilityRule,
+  BlockInput,
   BlogPost,
   Booking,
   BookingStatus,
@@ -78,8 +79,20 @@ export const fetchSettings = call("admin/settings", async () => (await api.get<{
 export const patchOrder = call("admin/patchOrder", async (q: { id: number; patch: AdminOrderPatch }) => (await api.patch<{ order: Order }>(`/admin/orders/${q.id}`, q.patch)).data.order);
 export const patchBooking = call("admin/patchBooking", async (q: { id: number; status: BookingStatus; reason?: string }) => (await api.patch<{ booking: Booking }>(`/admin/bookings/${q.id}`, q)).data.booking);
 export const saveRules = call("admin/saveRules", async (rules: AvailabilityRule[]) => (await api.put<{ rules: AvailabilityRule[] }>("/admin/availability", { rules })).data.rules);
-export const addBlock = call("admin/addBlock", async (b: { starts_at: string; ends_at: string; reason: string }) => (await api.post<{ block: AvailabilityBlock }>("/admin/availability/blocks", b)).data.block);
-export const deleteBlock = call("admin/deleteBlock", async (id: number) => (await api.delete(`/admin/availability/blocks/${id}`), id));
+/** Create (may be a weekly series) or edit one block. Returns every saved occurrence. */
+export const saveBlock = call("admin/saveBlock", async (q: { id?: number; input: BlockInput }) => {
+  if (q.id) {
+    const r = (await api.put<{ block: AvailabilityBlock; cancelled: number }>(`/admin/availability/blocks/${q.id}`, q.input)).data;
+    return { blocks: [r.block], cancelled: r.cancelled, replaced: q.id };
+  }
+  const r = (await api.post<{ blocks: AvailabilityBlock[]; cancelled: number }>("/admin/availability/blocks", q.input)).data;
+  return { blocks: r.blocks, cancelled: r.cancelled, replaced: null as number | null };
+});
+/** "series": this occurrence and the following ones of its weekly repeat. */
+export const deleteBlock = call("admin/deleteBlock", async (q: { id: number; scope?: "one" | "series" }) => {
+  await api.delete(`/admin/availability/blocks/${q.id}${q.scope === "series" ? "?scope=series" : ""}`);
+  return q;
+});
 export const patchContact = call("admin/patchContact", async (q: { id: number; status: ContactMessage["status"] }) => (await api.patch(`/admin/contact/${q.id}`, { status: q.status }), q));
 export const patchCorporate = call("admin/patchCorporate", async (q: { id: number; status: CorporateLead["status"] }) => (await api.patch(`/admin/corporate/${q.id}`, { status: q.status }), q));
 export const savePost = call("admin/savePost", async (q: { id: number | null; body: BlogPostInput }) =>
@@ -109,7 +122,7 @@ export const inviteMember = call("admin/inviteMember", async (body: { email: str
 export const updateMember = call("admin/updateMember", async (q: { id: number; patch: Partial<Pick<AdminMember, "role" | "active" | "first_name" | "last_name">> }) => (await api.patch<{ admin: AdminMember }>(`/admin/team/${q.id}`, q.patch)).data.admin);
 
 const READS = [fetchStats, fetchOrder, fetchAvailabilityAdmin, fetchAdminPost, fetchProducts, fetchSettings] as const;
-const WRITES = [patchOrder, patchBooking, saveRules, addBlock, deleteBlock, patchContact, patchCorporate, savePost, deletePost, saveTestimonial, deleteTestimonial, patchProduct, saveSettings, saveCoupon, deleteCoupon, inviteMember, updateMember] as const;
+const WRITES = [patchOrder, patchBooking, saveRules, saveBlock, deleteBlock, patchContact, patchCorporate, savePost, deletePost, saveTestimonial, deleteTestimonial, patchProduct, saveSettings, saveCoupon, deleteCoupon, inviteMember, updateMember] as const;
 
 const adminSlice = createSlice({
   name: "admin",
@@ -135,8 +148,13 @@ const adminSlice = createSlice({
       // Lists live in the server grids (gridSlice) and are re-fetched after a change.
       .addCase(patchOrder.fulfilled, (s, a) => void (s.order = a.payload))
       .addCase(saveRules.fulfilled, (s, a) => void (s.rules = a.payload))
-      .addCase(addBlock.fulfilled, (s, a) => void s.blocks.push(a.payload))
-      .addCase(deleteBlock.fulfilled, (s, a) => void (s.blocks = s.blocks.filter((x) => x.id !== a.payload)))
+      .addCase(saveBlock.fulfilled, (s, a) => {
+        s.blocks = [...s.blocks.filter((x) => x.id !== a.payload.replaced), ...a.payload.blocks].sort((x, y) => x.starts_at.localeCompare(y.starts_at) || x.id - y.id);
+      })
+      .addCase(deleteBlock.fulfilled, (s, a) => {
+        const target = s.blocks.find((x) => x.id === a.payload.id);
+        s.blocks = s.blocks.filter((x) => x.id !== a.payload.id && !(a.payload.scope === "series" && target?.series_id && x.series_id === target.series_id && x.starts_at >= target.starts_at));
+      })
       .addCase(savePost.fulfilled, (s, a) => void (s.post = a.payload))
       .addCase(autosavePost.fulfilled, (s, a) => void (s.post = a.payload))
       .addCase(patchProduct.fulfilled, (s, a) => {

@@ -93,6 +93,19 @@ components:
         status: { type: string, enum: [draft, published] }
         published_at: { type: [string, "null"], format: date-time }
         updated_at: { type: string, format: date-time }
+    BlockInput:
+      type: object
+      required: [kind, all_day, start_date, end_date]
+      properties:
+        kind: { type: string, enum: [vacation, personal, event, training, health, other] }
+        all_day: { type: boolean }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date, description: inclusive }
+        start_time: { type: string, example: "13:00" }
+        end_time: { type: string, example: "15:00" }
+        reason: { type: string, maxLength: 160, description: Internal note }
+        repeat: { type: object, nullable: true, properties: { weekdays: { type: array, items: { type: integer, minimum: 0, maximum: 6 } }, until: { type: string, format: date } } }
+        conflicts: { type: string, enum: [keep, cancel] }
     AvailabilityResponse:
       type: object
       properties:
@@ -217,6 +230,12 @@ paths:
       summary: Published posts (summaries, no body)
       parameters: [{ name: category, in: query, schema: { type: string, enum: [ahorro, inversion, deudas, retiro, habitos] } }]
       responses: { "200": { description: "{ posts: BlogPost[] }" } }
+  /api/public/blog-preview/{token}:
+    get:
+      tags: [Blog]
+      summary: Private preview of an unpublished version (signed link from the editor; noindex, no-store)
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: "{ post, related, seo, expires_at }" }, "404": { description: errors.notFound }, "410": { description: errors.previewExpired } }
   /api/public/blog/{slug}:
     get:
       tags: [Public]
@@ -276,6 +295,13 @@ paths:
       summary: RSS 2.0 feed of the latest 30 posts (full content, cover as media:content)
       responses: { "200": { description: application/rss+xml } }
 
+  /api/admin/blog/preview:
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Preview the editor's current state without saving (one stable link per post, valid 7 days)
+      description: Body is the same as saving a post, plus optional post_id. Returns the link, its expiry and internal links that lead nowhere.
+      responses: { "200": { description: "{ url, expires_at, broken_links }" }, "400": { description: validation.* }, "404": { description: errors.notFound } }
   /api/admin/blog/{id}/revisions:
     get:
       tags: [Admin]
@@ -623,10 +649,102 @@ paths:
     post:
       tags: [Admin]
       security: [{ admin: [] }]
-      requestBody: { content: { application/json: { schema: { type: object, required: [starts_at, ends_at], properties: { starts_at: { type: string, format: date-time }, ends_at: { type: string, format: date-time }, reason: { type: string } } } } } }
-      responses: { "201": { description: "{ block }" }, "400": { description: validation.invalidRange } }
+      summary: Block time (typed, all-day or partial, optional weekly repeat). CDMX wall time.
+      description: If confirmed sessions fall inside, `conflicts` must be `keep` (block only stops new bookings) or `cancel` (cancel + email each customer); otherwise 409 errors.blockConflicts.
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/BlockInput" } } } }
+      responses: { "201": { description: "{ blocks: AvailabilityBlock[], cancelled }" }, "400": { description: validation.blockKind | validation.invalidRange | validation.blockTooLong | validation.blockRepeat | validation.blockInPast }, "409": { description: errors.blockConflicts } }
+  /api/admin/availability/blocks/preview:
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: How many occurrences a block form creates and which confirmed sessions it overlaps
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/BlockInput" } } } }
+      responses: { "200": { description: "{ occurrences, conflicts: Booking[] }" } }
   /api/admin/availability/blocks/{id}:
-    delete: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: OK } } }
+    put:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Edit one block (repeat is ignored; stays in its series)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/BlockInput" } } } }
+      responses: { "200": { description: "{ block, cancelled }" }, "404": { description: errors.notFound }, "409": { description: errors.blockConflicts } }
+    delete:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: scope, in: query, schema: { type: string, enum: [one, series] }, description: "series = this and the following occurrences" }]
+      responses: { "200": { description: "{ ok, deleted }" }, "404": { description: errors.notFound } }
+  /api/admin/calendar:
+    get:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Everything on one timeline (sessions, held slots, blocks; paid orders and blog posts when the role can see them)
+      parameters: [{ name: from, in: query, required: true, schema: { type: string, format: date-time } }, { name: to, in: query, required: true, schema: { type: string, format: date-time } }]
+      responses: { "200": { description: "{ from, to, events: CalendarEvent[], rules, layers }" }, "400": { description: validation.invalidRange | validation.rangeTooLong } }
+  /api/account/ebooks:
+    get: { tags: [Account], summary: "My digital books", responses: { "200": { description: "{ ebooks: MyEbook[] }" }, "401": { description: errors.unauthorized } } }
+  /api/account/ebooks/{slug}:
+    get:
+      tags: [Account]
+      summary: Open a book in the reader (counts this browser as one of 3 devices)
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ReaderSession }, "403": { description: errors.noBookAccess | errors.deviceLimit }, "404": { description: errors.notFound } }
+  /api/account/ebooks/{slug}/data:
+    get:
+      tags: [Account]
+      summary: PDF bytes, only as an explicit Range (≤ 1 MB per response; never the whole file)
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }, { name: Range, in: header, required: true, schema: { type: string, example: "bytes=0-1048575" } }]
+      responses: { "206": { description: application/octet-stream }, "403": { description: errors.noBookAccess | errors.deviceLimit }, "416": { description: errors.rangeRequired } }
+  /api/account/ebooks/{slug}/progress:
+    put:
+      tags: [Account]
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { page: { type: integer, minimum: 1 } } } } } }
+      responses: { "200": { description: OK }, "400": { description: validation.page } }
+  /api/auth/link:
+    post:
+      tags: [Auth]
+      summary: Redeem a one-use sign-in link from an email ("Leer mi libro"); sets the customer session
+      requestBody: { content: { application/json: { schema: { type: object, properties: { token: { type: string } } } } } }
+      responses: { "200": { description: "{ user, redirect }" }, "400": { description: errors.linkExpired } }
+  /api/admin/ebooks:
+    get: { tags: [Admin], security: [{ admin: [] }], summary: "Digital books (owner/admin)", responses: { "200": { description: "{ ebooks: Ebook[] }" } } }
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Create a book (EbookInput); past buyers of linked products get access
+      responses: { "201": { description: "{ ebook, granted }" }, "400": { description: validation.titleRequired | validation.pdf | validation.pdfRequired | validation.product | validation.url }, "409": { description: errors.slugTaken } }
+  /api/admin/ebooks/{id}:
+    put:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: "{ ebook, granted }" }, "404": { description: errors.notFound } }
+  /api/admin/ebooks/upload-token:
+    post: { tags: [Admin], security: [{ admin: [] }], summary: "Where the browser uploads the PDF: { mode: blob, pathname, token } (private Vercel Blob, client upload) or { mode: direct, url } (tests)", responses: { "200": { description: EbookUploadTicket } } }
+  /api/admin/ebooks/upload:
+    put:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Direct upload (only when storage is the test store)
+      parameters: [{ name: path, in: query, required: true, schema: { type: string } }]
+      requestBody: { content: { application/pdf: { schema: { type: string, format: binary } } } }
+      responses: { "200": { description: OK }, "400": { description: validation.pdf } }
+  /api/admin/ebooks/{id}/readers:
+    get: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: "{ readers: EbookReader[] }" } } }
+    post:
+      tags: [Admin]
+      security: [{ admin: [] }]
+      summary: Give someone the book by email (creates the account; emails a read link unless notify is false)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "201": { description: "{ readers }" }, "400": { description: validation.email }, "409": { description: errors.bookNotReady } }
+  /api/admin/ebooks/{id}/readers/{aid}/revoke:
+    post: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: aid, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: "{ readers }" } } }
+  /api/admin/ebooks/{id}/readers/{aid}/restore:
+    post: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: aid, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: "{ readers }" } } }
+  /api/admin/ebooks/{id}/readers/{aid}/reset-devices:
+    post: { tags: [Admin], security: [{ admin: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: aid, in: path, required: true, schema: { type: integer } }], responses: { "200": { description: "{ readers }" } } }
+  /api/admin/ebooks/{id}/data:
+    get: { tags: [Admin], security: [{ admin: [] }], summary: "Admin preview: same ranges as readers", parameters: [{ name: id, in: path, required: true, schema: { type: integer } }], responses: { "206": { description: application/octet-stream } } }
   /api/admin/leads:
     get: { tags: [Admin], security: [{ admin: [] }], responses: { "200": { description: "{ leads: Lead[] } (tokens never exposed)" } } }
   /api/admin/leads.csv:

@@ -239,7 +239,7 @@ describe("ICS", () => {
 
 describe("email templates", () => {
   const order: Order = {
-    id: 1, order_number: "SM-ABC123", kind: "book", status: "paid", currency: "MXN", subtotal_cents: 4700, shipping_cents: 0, total_cents: 4700, discount_cents: 0, coupon_code: null,
+    id: 1, order_number: "SM-ABC123", kind: "book", status: "paid", currency: "MXN", ebooks: [], subtotal_cents: 4700, shipping_cents: 0, total_cents: 4700, discount_cents: 0, coupon_code: null,
     contact_name: "Ana <b>López</b>", contact_email: "ana@example.com", contact_phone: "+525512345678",
     shipping: { street: "Reforma", ext_number: "1", neighborhood: "Centro", city: "CDMX", state: "CDMX", postal_code: "06000" },
     carrier: "DHL", tracking_number: "123", shipped_at: null, needs_invoice: false, invoice: null, invoice_sent_at: null, payment_method: "card", paid_at: null, notes: null,

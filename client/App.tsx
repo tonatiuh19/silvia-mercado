@@ -19,6 +19,7 @@ const Agendar = lazy(() => import("@/pages/Agendar"));
 const Empresas = lazy(() => import("@/pages/Empresas"));
 const Blog = lazy(() => import("@/pages/Blog"));
 const BlogPost = lazy(() => import("@/pages/BlogPost"));
+const BlogPreview = lazy(() => import("@/pages/BlogPreview"));
 const Contacto = lazy(() => import("@/pages/Contacto"));
 const CapituloGratis = lazy(() => import("@/pages/CapituloGratis"));
 const Confirmacion = lazy(() => import("@/pages/Confirmacion"));
@@ -40,6 +41,12 @@ const AdminShell = lazy(() => import("@/pages/admin/AdminShell"));
 const AdminDashboard = lazy(() => import("@/pages/admin/Dashboard"));
 const AdminPedidos = lazy(() => import("@/pages/admin/Pedidos"));
 const AdminPedidoDetalle = lazy(() => import("@/pages/admin/PedidoDetalle"));
+const AdminCalendario = lazy(() => import("@/pages/admin/Calendario"));
+const AdminLibros = lazy(() => import("@/pages/admin/Libros"));
+const AdminLibroLector = lazy(() => import("@/pages/admin/Libros").then((m) => ({ default: m.AdminLibroLector })));
+const CuentaLibros = lazy(() => import("@/pages/cuenta/Libros"));
+const CuentaLector = lazy(() => import("@/pages/cuenta/Lector"));
+const Acceso = lazy(() => import("@/pages/Acceso"));
 const AdminCitas = lazy(() => import("@/pages/admin/Citas"));
 const AdminDisponibilidad = lazy(() => import("@/pages/admin/Disponibilidad"));
 const AdminContactos = lazy(() => import("@/pages/admin/Contactos"));
@@ -71,6 +78,7 @@ export function AppRoutes() {
         <Route path="/blog" element={s(<Blog />)} />
         <Route path="/blog/tema/:tag" element={s(<Blog />)} />
         <Route path="/blog/:slug" element={s(<BlogPost />)} />
+        <Route path="/vista-previa/:token" element={s(<BlogPreview />)} />
         <Route path="/contacto" element={s(<Contacto />)} />
         <Route path="/capitulo-gratis" element={s(<CapituloGratis />)} />
         <Route path="/confirmacion" element={s(<Confirmacion />)} />
@@ -89,10 +97,13 @@ export function AppRoutes() {
       </Route>
 
       <Route path="/entrar" element={s(<Entrar actor="customer" />)} />
+      <Route path="/acceso/:token" element={s(<Acceso />)} />
       <Route path="/cuenta" element={shell("customer", <CuentaShell />)}>
         <Route index element={p(<CuentaResumen />)} />
         <Route path="pedidos" element={p(<CuentaPedidos />)} />
         <Route path="sesiones" element={p(<CuentaSesiones />)} />
+        <Route path="libros" element={p(<CuentaLibros />)} />
+        <Route path="libros/:slug" element={p(<CuentaLector />)} />
         <Route path="perfil" element={p(<CuentaPerfil />)} />
       </Route>
 
@@ -101,6 +112,9 @@ export function AppRoutes() {
         <Route index element={p(<AdminArea area="dashboard"><AdminDashboard /></AdminArea>)} />
         <Route path="pedidos" element={p(<AdminArea area="orders"><AdminPedidos /></AdminArea>)} />
         <Route path="pedidos/:id" element={p(<AdminArea area="orders"><AdminPedidoDetalle /></AdminArea>)} />
+        <Route path="libros" element={p(<AdminArea area="books"><AdminLibros /></AdminArea>)} />
+        <Route path="libros/:id/leer" element={p(<AdminArea area="books"><AdminLibroLector /></AdminArea>)} />
+        <Route path="calendario" element={p(<AdminArea area="agenda"><AdminCalendario /></AdminArea>)} />
         <Route path="citas" element={p(<AdminArea area="agenda"><AdminCitas /></AdminArea>)} />
         <Route path="disponibilidad" element={p(<AdminArea area="agenda"><AdminDisponibilidad /></AdminArea>)} />
         <Route path="contactos" element={p(<AdminArea area="leads"><AdminContactos /></AdminArea>)} />

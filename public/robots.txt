@@ -3,7 +3,7 @@ Allow: /
 Disallow: /api/
 Disallow: /cuenta
 Disallow: /admin
-# /entrar, /gracias, /reserva, /confirmacion and /libro/comprar stay crawlable on purpose: they answer
+# /entrar, /gracias, /reserva, /confirmacion, /vista-previa and /libro/comprar stay crawlable on purpose: they answer
 # X-Robots-Tag: noindex, which Google can only honor if it may fetch them.
 
 Sitemap: https://silviamercadofinanzas.com/sitemap.xml

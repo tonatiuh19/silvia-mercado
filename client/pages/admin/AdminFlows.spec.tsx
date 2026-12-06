@@ -46,12 +46,10 @@ describe("Admin: Citas", () => {
 });
 
 describe("Admin: Disponibilidad", () => {
-  it("adds / removes windows, saves, shows API validation, blocks days in Mexico City time", async () => {
+  it("adds / removes windows, saves, shows API validation", async () => {
     const { calls } = mockApi({
       "GET /admin/availability": () => ({ data: { rules: [{ id: 1, weekday: 1, start_time: "10:00", end_time: "18:00" }], blocks: [] } }),
       "PUT /admin/availability": (b) => (b.rules.some((r: any) => r.end_time <= r.start_time) ? { status: 400, data: { error: "validation.invalidRules" } } : { data: { rules: b.rules } }),
-      "POST /admin/availability/blocks": (b) => ({ status: 201, data: { block: { id: 5, ...b } } }),
-      "DELETE /admin/availability/blocks/5": () => ({ data: { ok: true } }),
     });
     renderApp(<Disponibilidad />);
     expect(await screen.findByDisplayValue("18:00")).toBeInTheDocument();
@@ -70,16 +68,6 @@ describe("Admin: Disponibilidad", () => {
     void from;
     await userEvent.click(screen.getByRole("button", { name: "Guardar horario" }));
     expect(await screen.findByText(/la hora de fin debe ser después/)).toBeInTheDocument();
-    // Block
-    const addBlock = screen.getByRole("button", { name: "Bloquear" });
-    expect(addBlock).toBeDisabled();
-    const [ini, fin] = document.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]');
-    await userEvent.type(ini, "2030-12-24T00:00");
-    await userEvent.type(fin, "2030-12-26T00:00");
-    await userEvent.click(addBlock);
-    await waitFor(() => expect(calls.find((c) => c.url === "/admin/availability/blocks")!.body).toMatchObject({ starts_at: "2030-12-24T06:00:00.000Z", ends_at: "2030-12-26T06:00:00.000Z" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Eliminar" }));
-    await waitFor(() => expect(calls.at(-1)!.method).toBe("DELETE"));
   });
 });
 

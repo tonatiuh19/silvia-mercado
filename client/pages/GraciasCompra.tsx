@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CalendarCheck, CheckCircle2, Clock, Download, Truck } from "lucide-react";
+import { BookOpen, CalendarCheck, CheckCircle2, Clock, Download, Truck } from "lucide-react";
 import PageMeta from "@/components/PageMeta";
 import AuthCard from "@/components/portal/AuthCard";
 import { FormError, btnGhost, btnPrimary } from "@/components/site/primitives";
@@ -60,6 +60,19 @@ export default function GraciasCompra() {
               <p className="mt-2 text-slate-600">{paid ? t("thanks.paidText", { email: order.contact_email }) : paymentStatus === "processing" ? t("thanks.pendingText") : t("thanks.checkingText")}</p>
               <p className="mt-1 text-sm font-semibold text-navy">{t("thanks.order", { number: order.order_number })}</p>
             </div>
+            {paid && order.ebooks?.length ? (
+              <div className="mt-8 rounded-2xl bg-secondary p-5 text-center">
+                <p className="font-semibold text-navy-950">{t("thanks.ebooksReady")}</p>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  {order.ebooks.map((b) => (
+                    <Link key={b.slug} to={`/cuenta/libros/${b.slug}`} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-navy px-5 font-semibold text-white">
+                      <BookOpen className="h-4 w-4" /> {t("account.books.readNamed", { title: b.title })}
+                    </Link>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-slate-500">{t("thanks.ebooksHint")}</p>
+              </div>
+            ) : null}
             {paid && order.downloads.length ? (
               <div className="mt-8 rounded-2xl bg-secondary p-5">
                 <p className="flex items-center gap-2 font-semibold text-navy-950">
