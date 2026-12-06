@@ -3850,7 +3850,8 @@ function ebookStore(): EbookStore {
   if (ebookOverride) return ebookOverride;
   // Best: a dedicated PRIVATE store (files can't be opened by URL at all). Fallback: the public media store,
   // with a 32-character random path that never leaves the server.
-  const privateToken = usableToken(process.env.EBOOKS_BLOB_READ_WRITE_TOKEN);
+  // EBOOKS_… or the Vercel integration's name for a store connected with the "BLOB_SECRET" prefix.
+  const privateToken = usableToken(process.env.EBOOKS_BLOB_READ_WRITE_TOKEN) ?? usableToken(process.env.BLOB_SECRET_READ_WRITE_TOKEN);
   const token = privateToken ?? usableToken(process.env.BLOB_READ_WRITE_TOKEN);
   if (!token) throw new HttpError(503, "errors.storageUnavailable");
   const access = privateToken ? "private" : "public";

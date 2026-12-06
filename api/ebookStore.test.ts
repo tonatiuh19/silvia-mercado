@@ -58,6 +58,7 @@ describe("book storage (Vercel Blob)", () => {
 
   it("falls back to the public media store (secret path); no token at all → not configured", async () => {
     delete process.env.EBOOKS_BLOB_READ_WRITE_TOKEN;
+    delete process.env.BLOB_SECRET_READ_WRITE_TOKEN;
     process.env.BLOB_READ_WRITE_TOKEN = "pub";
     const { agent } = await admin();
     expect((await agent.get("/api/admin/ebooks")).body.storage).toBe("public");
@@ -65,6 +66,9 @@ describe("book storage (Vercel Blob)", () => {
     delete process.env.BLOB_READ_WRITE_TOKEN;
     expect((await agent.get("/api/admin/ebooks")).body.storage).toBe("missing");
     expect((await agent.post("/api/admin/ebooks/upload-token").set("Content-Type", "application/json").send({})).status).toBe(503);
+    process.env.BLOB_SECRET_READ_WRITE_TOKEN = "secret-store";
+    expect((await agent.get("/api/admin/ebooks")).body.storage).toBe("private"); // Vercel's name for a store connected with the BLOB_SECRET prefix
+    delete process.env.BLOB_SECRET_READ_WRITE_TOKEN;
     process.env.BLOB_READ_WRITE_TOKEN = "SENSITIVE_VALUE";
     expect((await agent.get("/api/admin/ebooks")).body.storage).toBe("missing");
   });
