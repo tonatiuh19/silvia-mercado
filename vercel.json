@@ -121,7 +121,7 @@
       "dest": "/api/index.ts"
     },
     {
-      "src": "/(.*\\.(js|css|json|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|webp|avif|pdf|txt|xml|webmanifest))",
+      "src": "/(.*\\.(js|mjs|css|json|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|webp|avif|pdf|txt|xml|webmanifest))",
       "dest": "/$1"
     },
     {
